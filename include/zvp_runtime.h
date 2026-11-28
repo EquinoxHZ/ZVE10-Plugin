@@ -335,6 +335,7 @@ typedef struct zvp_runtime {
     bool mini_widget_enabled;
     bool native_menu_touch_enabled;
     uint64_t last_shutter_trig_ms;
+    zvp_shutter_burst_tracker_t shutter_burst;
     zvp_input_state_t input;
     zvp_native_bridge_t bridge;
     zvp_lvgl_port_t lvgl;

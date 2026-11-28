@@ -227,6 +227,7 @@ static int zvp_runtime_full_reset_cb(void *user_data)
     rt->shutter_sound_enabled = false;
     rt->mini_widget_enabled = false;
     rt->last_shutter_trig_ms = 0u;
+    zvp_shutter_burst_init(&rt->shutter_burst);
     zvp_sound_reset(&rt->sound);
 
     /* 2. 回退 2K cRAW、自定义 LUT、屏幕校色、纵横比遮罩、输入按键模式与屏幕翻转自适应至插件默认状态 */
@@ -1053,28 +1054,38 @@ static bool is_sensor_noise_event_id(uint32_t ev_id)
     return (ev_id & 0xFFFF8000u) == 0x15078000u;
 }
 
-static volatile int s_shutter_trig_lock = 0;
-
 static void trigger_shutter_sound_if_enabled(uint64_t now)
 {
     if (!g_rt.plugin_active || !g_rt.shutter_sound_enabled) {
         return;
     }
-    if (!__sync_bool_compare_and_swap(&s_shutter_trig_lock, 0, 1)) {
-        return;
-    }
-    bool fire = (g_rt.last_shutter_trig_ms == 0u) ||
-                (now >= g_rt.last_shutter_trig_ms && (now - g_rt.last_shutter_trig_ms) >= 90u);
-    if (fire) {
+    if (zvp_shutter_should_play_on_key(&g_rt.shutter_burst, now)) {
         g_rt.last_shutter_trig_ms = now;
-    }
-    __sync_synchronize();
-    s_shutter_trig_lock = 0;
-
-    if (fire) {
         /* 输入线程快路径只允许零阻塞播音（确保已在 UI 主线程提前 prepare） */
         (void)zvp_sound_play_prepared(&g_rt.sound, now);
     }
+}
+
+bool zvp_runtime_on_exposure_osal_msg(uint32_t msg_id,
+                                      const uint8_t *pkt,
+                                      uint32_t pkt_len,
+                                      const char *src_tag)
+{
+    (void)msg_id;
+    (void)src_tag;
+    if (!g_rt.plugin_active || !g_rt.shutter_sound_enabled || should_bypass_all()) {
+        return false;
+    }
+    zvp_shutter_exp_pkt_t exp_pkt;
+    if (!zvp_shutter_parse_osal_exposure_pkt(pkt, pkt_len, &exp_pkt)) {
+        return false;
+    }
+    uint64_t now = zvp_monotonic_ms();
+    if (zvp_shutter_should_play_on_exposure(&g_rt.shutter_burst, &exp_pkt, now)) {
+        g_rt.last_shutter_trig_ms = now;
+        return zvp_sound_play_prepared(&g_rt.sound, now);
+    }
+    return false;
 }
 
 /* 输入线程快路径：<10us，严禁磁盘 I/O、usleep、LVGL 或 libObj 调用 */

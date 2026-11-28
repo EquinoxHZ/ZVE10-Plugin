@@ -52,6 +52,8 @@ extern "C" {
 #define ZVP_LUT_DIR_PATH          "/setting/zvc"
 #define ZVP_LUT_BUNDLE_PATH       "/setting/zvc/zve10_looks.bin"
 #define ZVP_LUT_CFG_PATH          "/setting/zvc/zvc.cfg"
+#define ZVP_LUT_EMBED_DEFAULT_PATH "__EMBEDDED__"
+#define ZVP_LUT_EMBED_FUJI12_PATH  "__EMBEDDED_FUJI12__"
 
 #define ZVP_LUT_SD_MAX_ITEMS      16u
 #define ZVP_LUT_SD_NAME_LEN       64u
@@ -63,6 +65,7 @@ typedef struct zvp_lut_sd_item {
     uint32_t size;
     uint8_t  look_count;
     bool     is_embedded;
+    bool     is_current;
 } zvp_lut_sd_item_t;
 
 typedef struct zvp_lut_adjust {
@@ -132,12 +135,15 @@ typedef struct zvp_lut_platform_ops {
     size_t      default_ko_len;
     const void *default_bundle_data;
     size_t      default_bundle_len;
+    const void *fuji12_bundle_data;
+    size_t      fuji12_bundle_len;
 } zvp_lut_platform_ops_t;
 
 typedef struct zvp_lut_ctx {
     bool     initialized;
     bool     bundle_ready;
     bool     bundle_from_embedded;
+    uint8_t  active_embed_kind; /* 0=外置, 1=内置默认18, 2=内置富士12 */
     bool     kmod_loaded;
     bool     catalog_uploaded;
     bool     cfg_dirty;

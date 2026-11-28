@@ -1948,6 +1948,72 @@ static void test_lut_core_and_bundle(void)
     assert(zvp_lut_hot_import_item(&ctx, &sd_items[1]) == 0);
     assert(g_mock_lut_hot_commits == 2);
     assert(ctx.bundle_from_embedded && ctx.num_slots == 19u && ctx.active_sel == 1u);
+    assert(ctx.active_embed_kind == 1u);
+
+    /* 8d. 启用内置富士12包 (v0.2.1 fuji-rfcex-12.bin): 扫描应展示双内置包且准确高亮当前项，可热切至 RealaAce/Eterna/Acros */
+    ops.fuji12_bundle_data = g_zvp_lut_fuji12_bundle_blob;
+    ops.fuji12_bundle_len  = ZVP_LUT_G_ZVP_LUT_FUJI12_BUNDLE_BLOB_SIZE;
+    ctx.ops = ops;
+    assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+    assert(sd_cnt == 3u);
+    assert(!sd_items[0].is_embedded && !sd_items[0].is_current);
+    assert(sd_items[1].is_embedded && sd_items[1].look_count == 18u && sd_items[1].is_current);
+    assert(sd_items[2].is_embedded && sd_items[2].look_count == 12u && !sd_items[2].is_current);
+
+    assert(zvp_lut_hot_import_item(&ctx, &sd_items[2]) == 0);
+    assert(g_mock_lut_hot_commits == 3);
+    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 2u);
+    assert(ctx.num_slots == 13u);
+    assert(strcmp(ctx.look_ids[9], "fuji-reala") == 0);
+    assert(strcmp(ctx.look_ids[10], "fuji-eterna") == 0);
+    assert(strcmp(ctx.look_ids[11], "fuji-ebb") == 0);
+    assert(strcmp(ctx.look_ids[12], "fuji-acros") == 0);
+    assert(zvp_lut_scan_sd_bundles(&ctx, sd_items, ZVP_LUT_SD_MAX_ITEMS, &sd_cnt) == 0);
+    assert(sd_cnt == 3u && !sd_items[1].is_current && sd_items[2].is_current);
+
+    /* 8e. 模拟机内残留旧版 default-18.bin (含 fuji-pnh / fuji-pns / Provia grid=0): 自动升级新版并迁移旧 ID 调参 */
+    uint8_t legacy_bundle[ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE];
+    memcpy(legacy_bundle, g_zvp_lut_default_bundle_blob, sizeof(legacy_bundle));
+    uint8_t *e14 = legacy_bundle + ZVP_LUT_BUNDLE_HEADER + 13u * ZVP_LUT_BUNDLE_ENTRY;
+    uint8_t *e15 = legacy_bundle + ZVP_LUT_BUNDLE_HEADER + 14u * ZVP_LUT_BUNDLE_ENTRY;
+    uint8_t *e16 = legacy_bundle + ZVP_LUT_BUNDLE_HEADER + 15u * ZVP_LUT_BUNDLE_ENTRY;
+    memset(e14, 0, ZVP_LUT_ID_BYTES); strcpy((char *)e14, "fuji-pnh");
+    memset(e15, 0, ZVP_LUT_ID_BYTES); strcpy((char *)e15, "fuji-pns");
+    memset(e16 + 100u, 0, 4u);
+    memset(e16 + 532u, 0, 405u * 4u);
+    uint8_t *patch_entries[3] = { e14, e15, e16 };
+    for (int pi = 0; pi < 3; pi++) {
+        uint32_t ecrc = zvp_lut_crc32(patch_entries[pi], ZVP_LUT_BUNDLE_ENTRY - 4u);
+        memcpy(patch_entries[pi] + ZVP_LUT_BUNDLE_ENTRY - 4u, &ecrc, 4u);
+    }
+    uint32_t bcrc = zvp_lut_crc32(legacy_bundle, sizeof(legacy_bundle) - 4u);
+    memcpy(legacy_bundle + sizeof(legacy_bundle) - 4u, &bcrc, 4u);
+
+    zvp_lut_init(&ctx, &ops);
+    assert(zvp_lut_hot_import_bytes(&ctx, legacy_bundle, sizeof(legacy_bundle), 14, false) == 0);
+    assert(strcmp(ctx.look_ids[14], "fuji-pnh") == 0);
+    assert(zvp_lut_begin_fine_tune(&ctx, 14u) == 0);
+    assert(zvp_lut_adjust_param_step(&ctx, ZVP_LUT_PARAM_CONTRAST, 4) == 0);
+    assert(zvp_lut_adjust_param_step(&ctx, ZVP_LUT_PARAM_SHARPNESS, 3) == 0);
+    assert(zvp_lut_commit_fine_tune(&ctx) == 0);
+
+    /* 模拟重启后从闪存读取到旧版 default-18: 必须自动升级为新版且 fuji-pnh 调参无缝继承到 fuji-pnhi */
+    zvp_lut_init(&ctx, &ops);
+    assert(zvp_lut_boot_activate(&ctx) == 0);
+    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
+    assert(strcmp(ctx.look_ids[14], "fuji-pnhi") == 0);
+    assert(strcmp(ctx.look_ids[15], "fuji-pnstd") == 0);
+    assert(ctx.active_sel == 14u);
+    assert(ctx.adjust[14].contrast == 4 && ctx.sharpness[14] == 3);
+    assert(memcmp(g_mock_lut_bundle_disk, g_zvp_lut_default_bundle_blob, ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE) == 0);
+
+    /* 8f. 同 CRC32 碰撞保护: 即使新旧包 digest 碰巧相等，只要字节不同，hot_import 仍须执行内核更新而非误跳过 */
+    assert(zvp_lut_hot_import_bytes(&ctx, legacy_bundle, sizeof(legacy_bundle), 14, false) == 0);
+    int commits_before = g_mock_lut_hot_commits;
+    ctx.bundle_digest = g_mock_lut_digest = zvp_lut_crc32(g_zvp_lut_default_bundle_blob, ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE - 4u);
+    assert(zvp_lut_hot_import_bytes(&ctx, g_zvp_lut_default_bundle_blob, ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE, 14, true) == 0);
+    assert(g_mock_lut_hot_commits == commits_before + 1);
+    assert(strcmp(ctx.look_ids[14], "fuji-pnhi") == 0);
 }
 
 #include "zvp_menu_touch.h"
@@ -1988,6 +2054,7 @@ static void test_menu_touch_logic(void)
     assert(!zvp_menu_touch_is_enabled());
     zvp_menu_touch_set_enabled(true);
     assert(zvp_menu_touch_is_enabled());
+
     /* 6. 回放单图左右滑切图手势判定 */
     assert(zvp_menu_touch_classify_pb_swipe(-60, 10, 60, true) == ZVP_MTF_GESTURE_SWIPE_LEFT);
     assert(zvp_menu_touch_classify_pb_swipe(55, -12, 55, true) == ZVP_MTF_GESTURE_SWIPE_RIGHT);
@@ -2240,6 +2307,89 @@ static void test_color_cal_logic(void)
     assert(cur_mtx[0] == 512 && cur_mtx[4] == 512 && cur_mtx[8] == 512);
 }
 
+static void put_u16_le_test(uint8_t *p, uint16_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+}
+
+static void put_u32_le_test(uint8_t *p, uint32_t v)
+{
+    p[0] = (uint8_t)(v & 0xFFu);
+    p[1] = (uint8_t)((v >> 8) & 0xFFu);
+    p[2] = (uint8_t)((v >> 16) & 0xFFu);
+    p[3] = (uint8_t)((v >> 24) & 0xFFu);
+}
+
+static void test_shutter_burst_exposure_logic(void)
+{
+    uint8_t pkt[28];
+    memset(pkt, 0, sizeof(pkt));
+    pkt[0] = 4u;
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_EXPOSURE);
+    put_u32_le_test(pkt + 4u, 1001u);
+    put_u32_le_test(pkt + 8u, ZVP_OSAL_NOTIFY_FLAG_EXPOSURE);
+    put_u32_le_test(pkt + 12u, 1u);
+    put_u32_le_test(pkt + 16u, 0u);
+
+    zvp_shutter_exp_pkt_t exp_pkt;
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(exp_pkt.cmd == ZVP_OSAL_NOTIFY_EXPOSURE);
+    assert(exp_pkt.seq == 1001u && exp_pkt.member == 1u && exp_pkt.ordinal == 0u);
+
+    /* 非法包长度/类型/标志位过滤 */
+    assert(!zvp_shutter_parse_osal_exposure_pkt(pkt, 27u, &exp_pkt));
+    pkt[0] = 6u;
+    assert(!zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    pkt[0] = 4u;
+    put_u32_le_test(pkt + 8u, 0xF001u);
+    assert(!zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    put_u32_le_test(pkt + 8u, ZVP_OSAL_NOTIFY_FLAG_EXPOSURE);
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_CAPTURE_START);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+
+    zvp_shutter_burst_tracker_t tr;
+    zvp_shutter_burst_init(&tr);
+
+    /* 1. 非 0x1001 指令 (如 0x1000) 不直接触发播音 */
+    assert(!zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1000u));
+
+    /* 2. 单拍：t=1000 按下 S2 发声，t=1030 首张 0x1001 确认包不重响 */
+    put_u16_le_test(pkt + 2u, ZVP_OSAL_NOTIFY_EXPOSURE);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(zvp_shutter_should_play_on_key(&tr, 1000u));
+    assert(!zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1030u));
+
+    /* 同一序号重传也不重复发声 */
+    assert(!zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1200u));
+
+    /* 3. 长按 Hi+ (11fps ≈ 91ms) 连拍第 2/3/4 张 0x1001 逐帧发声 */
+    put_u32_le_test(pkt + 4u, 1002u);
+    put_u32_le_test(pkt + 16u, 1u);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1121u));
+
+    /* 节流保护：小于 45ms 的抖动包屏蔽 */
+    put_u32_le_test(pkt + 4u, 1003u);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(!zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1150u));
+
+    /* 正常下一帧 @ 1212ms (+91ms) 响起，第 4 帧 @ 1303ms 响起 */
+    put_u32_le_test(pkt + 4u, 1004u);
+    put_u32_le_test(pkt + 16u, 2u);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1212u));
+
+    put_u32_le_test(pkt + 4u, 1005u);
+    put_u32_le_test(pkt + 16u, 3u);
+    assert(zvp_shutter_parse_osal_exposure_pkt(pkt, sizeof(pkt), &exp_pkt));
+    assert(zvp_shutter_should_play_on_exposure(&tr, &exp_pkt, 1303u));
+
+    assert(tr.key_trig_count == 1u);
+    assert(tr.exp_trig_count == 3u);
+    assert(tr.exp_dup_count == 3u);
+}
+
 int main(void)
 {
     test_gate_logic();
@@ -2257,6 +2407,7 @@ int main(void)
     test_lut_core_and_bundle();
     test_menu_touch_logic();
     test_color_cal_logic();
+    test_shutter_burst_exposure_logic();
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;
 }

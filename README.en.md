@@ -28,11 +28,11 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 > [!NOTE]
 > This plugin is under active development. Released features have been verified on real camera hardware; other entries in the menu are placeholders for upcoming updates.
 
-- **🎨 Custom Film Filters (LUT) · 7-Axis Fine-Tuning & SD Hot-Import**  
-  Ships with 17 calibrated film presets across Sony (`ST`/`PT`/`NT`/`FL`/`FL2`/`FL3`/`IN`/`SH`), Fuji (`ClassicChrome`/`ClassicNeg`/`Astia`/`Velvia`, etc.), and Ricoh (`GR_Positive`/`GR_Negative`). Supports brand filtering, real-time 7-axis adjustment (Strength, Contrast, Highlights, Shadows, Fade, Saturation, Sharpness), and hot-importing `ZVLOOK01` `.bin` bundles from `ZVC\` on the SD card.
+- **🎨 Custom Film Filters (LUT) · Dual Built-In Bundles & SD Hot-Import**  
+  Integrates `ZV-E10-Custom-LUT v0.2.1` presets and `v0.2.0` kernel gamma resampling fix: ships with the **18-look default bundle** (Sony + refitted Fuji RFCEX + Ricoh) plus a second built-in **Fuji 12** bundle (`RealaAce`, `Eterna`, `BleachBypass`, `Acros`) switchable without an SD card, 7-axis real-time tuning, and `ZVLOOK01` `.bin` hot-import from `ZVC\`.
 
-- **👆 Full Native Menu & Fn Touch Control (MTF2)**  
-  Brings native touch navigation to the Gen 1 ZV-E10 stock UI: tap tabs and page dots, swipe horizontally to turn pages, tap rows to select/open level-2 popups (tap to apply, vertical swipe to scroll, tap outside to dismiss), and tap any tile in the 2×6 **Fn** grid. Can be toggled on/off anytime in Settings.
+- **👆 Full Native Menu, Fn & Playback Touch Control (MTF2)**  
+  Brings native touch navigation to the Gen 1 ZV-E10 stock UI: stock **MENU** (tabs, page dots, swipe paging, rows, level-2 popups), **Fn** 2×6 grid, and **playback** swipe navigation, double-tap / pinch-to-zoom, and drag panning. Can be toggled on/off anytime in Settings.
 
 - **📐 Aspect Ratio Guides · 12 Framing Presets**  
   Non-destructive live-view framing masks (`2.39:1`, `2.35:1`, `16:9`, `4:3`, `1:1`, `9:16`, etc.) with adjustable mask opacity and rule-of-thirds overlay lines.
@@ -43,8 +43,8 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 - **📶 5GHz Wi-Fi Unlock · Faster Transfers**  
   Break free from the stock 2.4GHz speed cap. Enable 5GHz Wi-Fi with one tap and choose between `Auto` or 9 channels (`36, 40, 44, 48, 149, 153, 157, 161, 165`) for faster, more reliable transfers to your phone or computer.
 
-- **🔊 Custom Shutter Sounds · Shooting Mini Widget**  
-  Includes 2 built-in presets (**Crisp Shutter** and **Electronic Chime**) and loads your own `.WAV` files straight from the SD card. You can also turn on a compact floating widget in the top-left corner of the shooting view to switch and preview sounds on the fly.
+- **🔊 Custom Shutter Sounds · Per-Frame Burst Trigger & Shooting Mini Widget**  
+  Includes 2 built-in presets (**Crisp Shutter** and **Electronic Chime**) and loads SD card `.WAV` files; hooks OSAL exposure notifications so **both single shots and continuous burst frames (mechanical/silent)** trigger synced shutter sounds per frame, with an optional shooting mini widget for quick switching.
 
 - **🎛️ Clean Overlay UI · Touch & Button Friendly**  
   A sleek semi-transparent monochrome menu sits over your live view without hiding camera settings. Supports touch scrolling, automatic 180° flip-screen orientation adaptation for vlogging, as well as physical D-pad, `OK`, and dial controls.
@@ -95,7 +95,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
    /ZVC/
    /PRIVATE/SONY/PRO/LUT/
    ```
-2. Open the **Filter (滤镜)** tab in the plugin menu and tap the **SD Import icon** on the far right of the top bar to scan, validate, and hot-load custom bundles, or select **内置默认** at the bottom of the list to revert to the built-in 17 looks anytime.
+2. Open the **Filter (滤镜)** tab in the plugin menu and tap the **SD Import icon** on the far right of the top bar to scan, validate, and hot-load custom bundles, or switch between **内置默认 (18 looks)** and **内置富士12 (12 looks)** at the bottom of the list anytime.
 
 ### 4. Native Stock Menu & Fn Touch Control
 - Whenever the plugin overlay is hidden, you can directly touch and swipe the stock **MENU** (tabs, page dots, horizontal swipe paging, rows, level-2 popups) and **Fn** 2×6 quick tiles.
@@ -109,7 +109,7 @@ The main menu contains **10 entries**. **Filter (Creative Look + LUT)**, **5G Wi
 
 | # | Menu Entry | Status | Description |
 | :---: | :--- | :---: | :--- |
-| 1 | **Filter (`滤镜`)** | ✅ Ready | Creative Look + LUT unified: 17 Sony/Fuji/Ricoh presets, 7-axis tuning, SD `.bin` hot-import |
+| 1 | **Filter (`滤镜`)** | ✅ Ready | Creative Look + LUT unified: 18-look default & 12-look Fuji built-ins, 7-axis tuning, SD `.bin` hot-import |
 | 2 | **5G WiFi** | ✅ Ready | One-tap 5GHz unlock with `Auto` and 9 selectable channels |
 | 3 | **Share (`共享`)** | 🚧 Planned | Reserved menu slot; planned for LAN / FTP photo transfer |
 | 4 | **Shutter Sound (`快门音`)** | ✅ Ready | 2 built-in presets, SD card WAV support, and shooting mini widget |

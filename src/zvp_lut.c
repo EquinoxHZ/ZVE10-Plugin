@@ -35,6 +35,53 @@ static bool id_equal(const char *a, const char *b)
     return false;
 }
 
+static bool id_matches_saved(const char *cur_id, const char *saved_id)
+{
+    if (id_equal(cur_id, saved_id)) {
+        return true;
+    }
+    /* 兼容 v0.2.0/v0.2.1 改名: fuji-pnh -> fuji-pnhi, fuji-pns -> fuji-pnstd */
+    if ((id_equal(cur_id, "fuji-pnhi") && id_equal(saved_id, "fuji-pnh")) ||
+        (id_equal(cur_id, "fuji-pnstd") && id_equal(saved_id, "fuji-pns"))) {
+        return true;
+    }
+    return false;
+}
+
+static uint8_t detect_embed_kind(const zvp_lut_ctx_t *ctx, const uint8_t *bytes, size_t size)
+{
+    if (!ctx || !bytes || size == 0u) {
+        return 0u;
+    }
+    if (ctx->ops.default_bundle_data && ctx->ops.default_bundle_len == size &&
+        memcmp(ctx->ops.default_bundle_data, bytes, size) == 0) {
+        return 1u;
+    }
+    if (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len == size &&
+        memcmp(ctx->ops.fuji12_bundle_data, bytes, size) == 0) {
+        return 2u;
+    }
+    return 0u;
+}
+
+static bool is_legacy_builtin_default_bundle(const zvp_lut_ctx_t *ctx, const uint8_t *bytes, size_t size)
+{
+    if (!ctx || !bytes || !ctx->ops.default_bundle_data || ctx->ops.default_bundle_len != size ||
+        size != (size_t)(ZVP_LUT_BUNDLE_HEADER + 18u * ZVP_LUT_BUNDLE_ENTRY + 4u)) {
+        return false;
+    }
+    if (memcmp(ctx->ops.default_bundle_data, bytes, size) == 0) {
+        return false;
+    }
+    const uint8_t *e14 = bytes + ZVP_LUT_BUNDLE_HEADER + 13u * ZVP_LUT_BUNDLE_ENTRY;
+    const uint8_t *e15 = bytes + ZVP_LUT_BUNDLE_HEADER + 14u * ZVP_LUT_BUNDLE_ENTRY;
+    const uint8_t *e16 = bytes + ZVP_LUT_BUNDLE_HEADER + 15u * ZVP_LUT_BUNDLE_ENTRY;
+    return id_equal((const char *)e14, "fuji-pnh") &&
+           id_equal((const char *)e15, "fuji-pns") &&
+           id_equal((const char *)e16, "fuji-provia") &&
+           rd_le32(e16 + 100u) == 0u;
+}
+
 static int validate_utf8_cstr(const uint8_t *src, size_t cap, char *out_name, size_t out_cap)
 {
     size_t i = 0u;
@@ -265,6 +312,7 @@ static int parse_bundle_into_ctx(zvp_lut_ctx_t *ctx, const uint8_t *bytes, size_
     ctx->bundle_digest = digest;
     ctx->bundle_size = (uint32_t)size;
     ctx->num_slots = count + 1u;
+    ctx->active_embed_kind = detect_embed_kind(ctx, bytes, size);
     ctx->bundle_ready = true;
     return 0;
 }
@@ -309,12 +357,12 @@ static void load_cfg_from_disk(zvp_lut_ctx_t *ctx)
 
     for (uint32_t i = 1u; i < ctx->num_slots; i++) {
         const char *id = ctx->look_ids[i];
-        if (id_equal(cfg.selected_id, id)) {
+        if (id_matches_saved(id, cfg.selected_id)) {
             ctx->active_sel = i;
         }
         for (uint32_t j = 0u; j < ZVP_LUT_VISIBLE_LOOKS; j++) {
             const zvp_lut_cfg_look_t *entry = &cfg.looks[j];
-            if (id_equal(entry->id, id) && zvp_lut_adjust_valid(entry->adjust)) {
+            if (id_matches_saved(id, entry->id) && zvp_lut_adjust_valid(entry->adjust)) {
                 ctx->adjust[i] = entry->adjust;
                 if (v5 && zvp_lut_sharpness_valid(cfg.sharpness[j])) {
                     ctx->sharpness[i] = cfg.sharpness[j];
@@ -426,7 +474,8 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
     size_t got = 0u;
     if (ctx->ops.read_file &&
         ctx->ops.read_file(ZVP_LUT_BUNDLE_PATH, ctx->bundle_bytes, sizeof(ctx->bundle_bytes), &got) == 0) {
-        if (parse_bundle_into_ctx(ctx, ctx->bundle_bytes, got) == 0) {
+        if (parse_bundle_into_ctx(ctx, ctx->bundle_bytes, got) == 0 &&
+            !is_legacy_builtin_default_bundle(ctx, ctx->bundle_bytes, got)) {
             disk_ok = true;
             ctx->bundle_from_embedded = false;
         }
@@ -907,7 +956,7 @@ static void find_saved_adjust_for_id(const zvp_lut_ctx_t *ctx, const char *id, z
         return;
     }
     for (uint32_t i = 1u; i < ctx->num_slots; i++) {
-        if (id_equal(ctx->look_ids[i], id) && zvp_lut_adjust_valid(ctx->adjust[i])) {
+        if (id_matches_saved(id, ctx->look_ids[i]) && zvp_lut_adjust_valid(ctx->adjust[i])) {
             *io_adj = ctx->adjust[i];
             return;
         }
@@ -930,11 +979,35 @@ static void find_saved_adjust_for_id(const zvp_lut_ctx_t *ctx, const char *id, z
         return;
     }
     for (uint32_t j = 0u; j < ZVP_LUT_VISIBLE_LOOKS; j++) {
-        if (id_equal(cfg.looks[j].id, id) && zvp_lut_adjust_valid(cfg.looks[j].adjust)) {
+        if (id_matches_saved(id, cfg.looks[j].id) && zvp_lut_adjust_valid(cfg.looks[j].adjust)) {
             *io_adj = cfg.looks[j].adjust;
             return;
         }
     }
+}
+
+static void append_embedded_item(const zvp_lut_ctx_t *ctx,
+                                 zvp_lut_sd_item_t *out_items,
+                                 uint32_t max_items,
+                                 uint32_t *io_cnt,
+                                 const void *data,
+                                 size_t len,
+                                 const char *name,
+                                 const char *path,
+                                 uint8_t embed_kind)
+{
+    if (!out_items || !io_cnt || *io_cnt >= max_items || !data || len < ZVP_LUT_BUNDLE_HEADER) {
+        return;
+    }
+    uint32_t cnt = rd_le32((const uint8_t *)data + 12u);
+    if (cnt > ZVP_LUT_VISIBLE_LOOKS) cnt = ZVP_LUT_VISIBLE_LOOKS;
+    zvp_lut_sd_item_t *it = &out_items[(*io_cnt)++];
+    snprintf(it->name, sizeof(it->name), "%s", name);
+    snprintf(it->path, sizeof(it->path), "%s", path);
+    it->size = (uint32_t)len;
+    it->look_count = (uint8_t)cnt;
+    it->is_embedded = true;
+    it->is_current = (ctx && ctx->bundle_ready && ctx->active_embed_kind == embed_kind);
 }
 
 int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
@@ -948,8 +1021,10 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     }
     memset(out_items, 0, sizeof(zvp_lut_sd_item_t) * max_items);
 
+    bool has_fuji12 = (ctx->ops.fuji12_bundle_data && ctx->ops.fuji12_bundle_len >= ZVP_LUT_BUNDLE_HEADER);
+    uint32_t reserve = has_fuji12 ? 2u : 1u;
     uint32_t sd_cnt = 0u;
-    uint32_t cap_for_sd = (max_items > 1u) ? (max_items - 1u) : 0u;
+    uint32_t cap_for_sd = (max_items > reserve) ? (max_items - reserve) : 0u;
     int scan_rc = 0;
     if (ctx->ops.scan_sd_bundles && cap_for_sd > 0u) {
         scan_rc = ctx->ops.scan_sd_bundles(out_items, cap_for_sd, &sd_cnt);
@@ -958,20 +1033,17 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
         }
     }
 
-    uint32_t emb_cnt = 0u;
-    if (ctx->ops.default_bundle_data && ctx->ops.default_bundle_len >= ZVP_LUT_BUNDLE_HEADER) {
-        emb_cnt = rd_le32((const uint8_t *)ctx->ops.default_bundle_data + 12u);
-        if (emb_cnt > ZVP_LUT_VISIBLE_LOOKS) emb_cnt = ZVP_LUT_VISIBLE_LOOKS;
+    uint32_t total = sd_cnt;
+    append_embedded_item(ctx, out_items, max_items, &total,
+                         ctx->ops.default_bundle_data, ctx->ops.default_bundle_len,
+                         "内置默认", ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
+    if (has_fuji12) {
+        append_embedded_item(ctx, out_items, max_items, &total,
+                             ctx->ops.fuji12_bundle_data, ctx->ops.fuji12_bundle_len,
+                             "内置富士12", ZVP_LUT_EMBED_FUJI12_PATH, 2u);
     }
 
-    zvp_lut_sd_item_t *emb = &out_items[sd_cnt];
-    snprintf(emb->name, sizeof(emb->name), "%s", "内置默认");
-    snprintf(emb->path, sizeof(emb->path), "%s", "__EMBEDDED__");
-    emb->size = (uint32_t)ctx->ops.default_bundle_len;
-    emb->look_count = (uint8_t)emb_cnt;
-    emb->is_embedded = true;
-
-    if (out_count) *out_count = sd_cnt + 1u;
+    if (out_count) *out_count = total;
     return scan_rc;
 }
 
@@ -991,8 +1063,10 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         return vrc;
     }
 
-    /* 若已有相同摘要在用，仍按需求确保落盘并激活预览 */
-    if (ctx->bundle_ready && ctx->bundle_digest == new_digest) {
+    /* 仅当字节内容完全一致时才跳过热重载（防止不同内容碰巧 CRC32 相同误跳） */
+    if (ctx->bundle_ready && ctx->bundle_digest == new_digest &&
+        ctx->bundle_size == (uint32_t)size &&
+        memcmp(ctx->bundle_bytes, bytes, size) == 0) {
         uint32_t sel = (preferred_sel >= 0 && (uint32_t)preferred_sel <= new_count)
                            ? (uint32_t)preferred_sel
                            : ((ctx->active_sel > 0u && ctx->active_sel <= new_count) ? ctx->active_sel : 1u);
@@ -1092,8 +1166,10 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         }
     }
 
+    const char *src_tag = (ctx->active_embed_kind == 2u) ? "内置富士12" :
+                          (is_embedded ? "内置默认" : "SD卡");
     snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已热导入 %u 款 (%s)",
-             (unsigned)new_count, is_embedded ? "内置默认" : "SD卡");
+             (unsigned)new_count, src_tag);
     return 0;
 }
 
@@ -1103,13 +1179,16 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
         return -EINVAL;
     }
     if (item->is_embedded) {
-        if (!ctx->ops.default_bundle_data || ctx->ops.default_bundle_len == 0u) {
+        const void *bdata = ctx->ops.default_bundle_data;
+        size_t blen = ctx->ops.default_bundle_len;
+        if (strcmp(item->path, ZVP_LUT_EMBED_FUJI12_PATH) == 0) {
+            bdata = ctx->ops.fuji12_bundle_data;
+            blen = ctx->ops.fuji12_bundle_len;
+        }
+        if (!bdata || blen == 0u) {
             return -ENOENT;
         }
-        return zvp_lut_hot_import_bytes(ctx,
-                                        (const uint8_t *)ctx->ops.default_bundle_data,
-                                        ctx->ops.default_bundle_len,
-                                        -1, true);
+        return zvp_lut_hot_import_bytes(ctx, (const uint8_t *)bdata, blen, -1, true);
     }
 
     int (*reader)(const char *, void *, size_t, size_t *) =

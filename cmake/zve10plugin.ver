@@ -62,6 +62,10 @@
     osal_snd_sync_msg;
     osal_snd_sync_direct;
     osal_valloc_msg_wait;
+    osal_rcv_msg_tmo;
+    osal_reg_msg_queue_cb;
+    osal_unreg_msg_queue_cb;
+    _ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE;
   local:
     *;
 };

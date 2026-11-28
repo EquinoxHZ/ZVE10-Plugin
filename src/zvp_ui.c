@@ -2842,7 +2842,7 @@ void zvp_ui_refresh(zvp_ui_t *ui)
                     const zvp_lut_sd_item_t *it = &ui->lut_sd_items[item_idx];
                     snprintf(row_buf, sizeof(row_buf), "%s", it->name);
                     snprintf(badge_buf, sizeof(badge_buf), "%u", (unsigned)it->look_count);
-                    if (it->is_embedded && rt->lut.bundle_from_embedded) is_cur = true;
+                    is_cur = it->is_current;
                 }
                 if (lbl_title) {
                     const char *cur_txt = lv_label_get_text(lbl_title);

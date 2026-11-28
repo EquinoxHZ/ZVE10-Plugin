@@ -1,5 +1,6 @@
 #define _GNU_SOURCE
 #include "zvp_capture_probe.h"
+#include "zvp_sound.h"
 
 #include <dlfcn.h>
 #include <link.h>
@@ -48,7 +49,8 @@ typedef enum {
     ZVP_PROBE_FLUSH_WRITE   = 25,
     ZVP_PROBE_FILE_OPEN     = 26,
     ZVP_PROBE_FILE_CLOSE    = 27,
-    ZVP_PROBE_PLAY_IMAGE    = 28
+    ZVP_PROBE_PLAY_IMAGE    = 28,
+    ZVP_PROBE_EXP_NOTIFY    = 29
 } zvp_probe_kind_t;
 
 typedef struct zvp_probe_rec {
@@ -123,10 +125,25 @@ static volatile uint32_t     s_stat_drop_full = 0u;
 static volatile int          s_osal_c_armed = 0;
 typedef int (*fn_osal_c_msg_t)(unsigned int msg_id, void *msg);
 typedef int (*fn_osal_valloc_t)(unsigned int msg_id, void **pp_msg, unsigned int size, unsigned int wait);
-static fn_osal_c_msg_t       s_real_osal_snd    = NULL;
-static fn_osal_c_msg_t       s_real_osal_sync   = NULL;
-static fn_osal_c_msg_t       s_real_osal_dir    = NULL;
-static fn_osal_valloc_t      s_real_osal_valloc = NULL;
+typedef int (*fn_osal_rcv_tmo_t)(unsigned int msg_id, void **pp_msg, unsigned int timeout);
+typedef void (*fn_osal_qcb_t)(void *msg, void *arg);
+typedef int (*fn_osal_reg_qcb_t)(unsigned int msg_id, void **out_handle, fn_osal_qcb_t cb, void *arg);
+typedef int (*fn_osal_unreg_qcb_t)(unsigned int msg_id, void *handle);
+typedef int (*fn_osal_msg_size_t)(const void *msg);
+typedef int (*fn_mwf_objpin_send_t)(void *self, unsigned int pin_id, void *obj_msg);
+typedef uint32_t (*fn_mwf_objmsg_u32_t)(const void *obj_msg);
+
+static fn_osal_c_msg_t       s_real_osal_snd      = NULL;
+static fn_osal_c_msg_t       s_real_osal_sync     = NULL;
+static fn_osal_c_msg_t       s_real_osal_dir      = NULL;
+static fn_osal_valloc_t      s_real_osal_valloc   = NULL;
+static fn_osal_rcv_tmo_t     s_real_osal_rcv      = NULL;
+static fn_osal_reg_qcb_t     s_real_osal_reg_cb   = NULL;
+static fn_osal_unreg_qcb_t   s_real_osal_unreg_cb = NULL;
+static fn_osal_msg_size_t    s_real_osal_msg_sz   = NULL;
+static fn_mwf_objpin_send_t  s_real_mwf_pin_send  = NULL;
+static fn_mwf_objmsg_u32_t   s_mwf_msg_get_cat    = NULL;
+static fn_mwf_objmsg_u32_t   s_mwf_msg_get_mid    = NULL;
 
 static uint64_t fnv1a_64(const void *data, size_t len)
 {
@@ -155,7 +172,8 @@ static bool kind_no_dedup(uint8_t kind)
             kind == (uint8_t)ZVP_PROBE_FLUSH_WRITE ||
             kind == (uint8_t)ZVP_PROBE_FILE_OPEN ||
             kind == (uint8_t)ZVP_PROBE_FILE_CLOSE ||
-            kind == (uint8_t)ZVP_PROBE_PLAY_IMAGE);
+            kind == (uint8_t)ZVP_PROBE_PLAY_IMAGE ||
+            kind == (uint8_t)ZVP_PROBE_EXP_NOTIFY);
 }
 
 static void probe_push(const zvp_probe_rec_t *rec)
@@ -1148,6 +1166,244 @@ int osal_snd_sync_direct(unsigned int msg_id, void *msg)
     return fn ? fn(msg_id, msg) : -1;
 }
 
+static uint32_t query_osal_msg_len(const uint8_t *msg)
+{
+    fn_osal_msg_size_t fn = __atomic_load_n(&s_real_osal_msg_sz, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_osal_msg_size_t)dlsym(RTLD_DEFAULT, "osal_msg_size");
+        if (fn) {
+            __atomic_store_n(&s_real_osal_msg_sz, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (fn) {
+        int sz = fn(msg);
+        if (sz > 0 && sz <= 4096) {
+            return (uint32_t)sz;
+        }
+    }
+    return 28u;
+}
+
+static void inspect_rx_osal_msg(uintptr_t lr, const char *tag, uint32_t msg_id, const uint8_t *msg)
+{
+    if (!msg || (uintptr_t)msg < 0x10000u || zvp_runtime_is_bypassed()) {
+        return;
+    }
+    if (msg[0] != 4u) {
+        return;
+    }
+    uint16_t cmd = (uint16_t)(((uint16_t)msg[3] << 8) | (uint16_t)msg[2]);
+    if (cmd != ZVP_OSAL_NOTIFY_CAPTURE_START &&
+        cmd != ZVP_OSAL_NOTIFY_EXPOSURE &&
+        cmd != 0x1002u &&
+        cmd != ZVP_OSAL_NOTIFY_CONT_COUNT) {
+        return;
+    }
+    uint32_t len = query_osal_msg_len(msg);
+    if (len < 28u) {
+        return;
+    }
+    uint32_t flag = (uint32_t)msg[8] | ((uint32_t)msg[9] << 8) |
+                    ((uint32_t)msg[10] << 16) | ((uint32_t)msg[11] << 24);
+    if (flag != ZVP_OSAL_NOTIFY_FLAG_EXPOSURE) {
+        return;
+    }
+
+    bool trig = false;
+    if (cmd == ZVP_OSAL_NOTIFY_EXPOSURE) {
+        trig = zvp_runtime_on_exposure_osal_msg(msg_id, msg, len, tag);
+    }
+
+    zvp_probe_rec_t rec;
+    memset(&rec, 0, sizeof(rec));
+    rec.kind = (uint8_t)ZVP_PROBE_EXP_NOTIFY;
+    rec.lr   = lr;
+    rec.u0   = msg_id;
+    rec.u1   = ((uint32_t)cmd << 16) | (len & 0xFFFFu);
+    rec.u2   = trig ? 1u : 0u;
+    rec.rc   = 0;
+    uint32_t cpy = (len < sizeof(rec.raw)) ? len : (uint32_t)sizeof(rec.raw);
+    memcpy(rec.raw, msg, cpy);
+    if (tag) {
+        size_t tlen = strlen(tag);
+        if (tlen >= sizeof(rec.tag)) tlen = sizeof(rec.tag) - 1u;
+        memcpy(rec.tag, tag, tlen);
+    }
+    probe_push(&rec);
+}
+
+int osal_rcv_msg_tmo(unsigned int msg_id, void **pp_msg, unsigned int timeout)
+{
+    fn_osal_rcv_tmo_t fn = __atomic_load_n(&s_real_osal_rcv, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_osal_rcv_tmo_t)dlsym(RTLD_NEXT, "osal_rcv_msg_tmo");
+        if (fn) {
+            __atomic_store_n(&s_real_osal_rcv, fn, __ATOMIC_RELEASE);
+        }
+    }
+    int rc = fn ? fn(msg_id, pp_msg, timeout) : -1;
+    if (rc == 0 && pp_msg && (uintptr_t)(*pp_msg) >= 0x10000u && !zvp_runtime_is_bypassed()) {
+        inspect_rx_osal_msg((uintptr_t)__builtin_return_address(0), "Rcv",
+                            (uint32_t)msg_id, (const uint8_t *)(*pp_msg));
+    }
+    return rc;
+}
+
+#define ZVP_QCB_SLOTS_MAX 64u
+
+typedef struct {
+    volatile int  in_use;
+    uint32_t      msg_id;
+    fn_osal_qcb_t orig_cb;
+    void         *handle;
+} zvp_qcb_slot_t;
+
+static zvp_qcb_slot_t s_qcb_slots[ZVP_QCB_SLOTS_MAX];
+
+static void qcb_dispatch_slot(uint32_t idx, void *msg, void *arg)
+{
+    fn_osal_qcb_t cb = __atomic_load_n(&s_qcb_slots[idx].orig_cb, __ATOMIC_ACQUIRE);
+    uint32_t msg_id  = __atomic_load_n(&s_qcb_slots[idx].msg_id, __ATOMIC_ACQUIRE);
+    if (!zvp_runtime_is_bypassed() && (uintptr_t)msg >= 0x10000u) {
+        inspect_rx_osal_msg((uintptr_t)cb, "CbRx", msg_id, (const uint8_t *)msg);
+    }
+    if (cb) {
+        cb(msg, arg);
+    }
+}
+
+#define DECL_QCB_TRAMP(N) \
+    static void qcb_tramp_##N(void *msg, void *arg) { qcb_dispatch_slot((uint32_t)(N), msg, arg); }
+
+#define QCB_TRAMP_8(n0, n1, n2, n3, n4, n5, n6, n7) \
+    DECL_QCB_TRAMP(n0) DECL_QCB_TRAMP(n1) DECL_QCB_TRAMP(n2) DECL_QCB_TRAMP(n3) \
+    DECL_QCB_TRAMP(n4) DECL_QCB_TRAMP(n5) DECL_QCB_TRAMP(n6) DECL_QCB_TRAMP(n7)
+
+QCB_TRAMP_8( 0,  1,  2,  3,  4,  5,  6,  7)
+QCB_TRAMP_8( 8,  9, 10, 11, 12, 13, 14, 15)
+QCB_TRAMP_8(16, 17, 18, 19, 20, 21, 22, 23)
+QCB_TRAMP_8(24, 25, 26, 27, 28, 29, 30, 31)
+QCB_TRAMP_8(32, 33, 34, 35, 36, 37, 38, 39)
+QCB_TRAMP_8(40, 41, 42, 43, 44, 45, 46, 47)
+QCB_TRAMP_8(48, 49, 50, 51, 52, 53, 54, 55)
+QCB_TRAMP_8(56, 57, 58, 59, 60, 61, 62, 63)
+
+static const fn_osal_qcb_t s_qcb_tramps[ZVP_QCB_SLOTS_MAX] = {
+    qcb_tramp_0,  qcb_tramp_1,  qcb_tramp_2,  qcb_tramp_3,  qcb_tramp_4,  qcb_tramp_5,  qcb_tramp_6,  qcb_tramp_7,
+    qcb_tramp_8,  qcb_tramp_9,  qcb_tramp_10, qcb_tramp_11, qcb_tramp_12, qcb_tramp_13, qcb_tramp_14, qcb_tramp_15,
+    qcb_tramp_16, qcb_tramp_17, qcb_tramp_18, qcb_tramp_19, qcb_tramp_20, qcb_tramp_21, qcb_tramp_22, qcb_tramp_23,
+    qcb_tramp_24, qcb_tramp_25, qcb_tramp_26, qcb_tramp_27, qcb_tramp_28, qcb_tramp_29, qcb_tramp_30, qcb_tramp_31,
+    qcb_tramp_32, qcb_tramp_33, qcb_tramp_34, qcb_tramp_35, qcb_tramp_36, qcb_tramp_37, qcb_tramp_38, qcb_tramp_39,
+    qcb_tramp_40, qcb_tramp_41, qcb_tramp_42, qcb_tramp_43, qcb_tramp_44, qcb_tramp_45, qcb_tramp_46, qcb_tramp_47,
+    qcb_tramp_48, qcb_tramp_49, qcb_tramp_50, qcb_tramp_51, qcb_tramp_52, qcb_tramp_53, qcb_tramp_54, qcb_tramp_55,
+    qcb_tramp_56, qcb_tramp_57, qcb_tramp_58, qcb_tramp_59, qcb_tramp_60, qcb_tramp_61, qcb_tramp_62, qcb_tramp_63
+};
+
+int osal_reg_msg_queue_cb(unsigned int msg_id, void **out_handle, fn_osal_qcb_t cb, void *arg)
+{
+    fn_osal_reg_qcb_t fn = __atomic_load_n(&s_real_osal_reg_cb, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_osal_reg_qcb_t)dlsym(RTLD_NEXT, "osal_reg_msg_queue_cb");
+        if (fn) {
+            __atomic_store_n(&s_real_osal_reg_cb, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (!fn) {
+        return -1;
+    }
+    if (!cb || zvp_runtime_is_bypassed()) {
+        return fn(msg_id, out_handle, cb, arg);
+    }
+
+    int slot_idx = -1;
+    for (uint32_t i = 0u; i < ZVP_QCB_SLOTS_MAX; ++i) {
+        if (__sync_bool_compare_and_swap(&s_qcb_slots[i].in_use, 0, 1)) {
+            __atomic_store_n(&s_qcb_slots[i].msg_id, (uint32_t)msg_id, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_qcb_slots[i].orig_cb, cb, __ATOMIC_RELEASE);
+            __atomic_store_n(&s_qcb_slots[i].handle, NULL, __ATOMIC_RELEASE);
+            slot_idx = (int)i;
+            break;
+        }
+    }
+    if (slot_idx < 0) {
+        return fn(msg_id, out_handle, cb, arg);
+    }
+
+    void *local_hdl = NULL;
+    void **hdl_ptr = out_handle ? out_handle : &local_hdl;
+    int rc = fn(msg_id, hdl_ptr, s_qcb_tramps[slot_idx], arg);
+    if (rc == 0) {
+        __atomic_store_n(&s_qcb_slots[slot_idx].handle, *hdl_ptr, __ATOMIC_RELEASE);
+    } else {
+        __atomic_store_n(&s_qcb_slots[slot_idx].in_use, 0, __ATOMIC_RELEASE);
+    }
+    return rc;
+}
+
+int osal_unreg_msg_queue_cb(unsigned int msg_id, void *handle)
+{
+    fn_osal_unreg_qcb_t fn = __atomic_load_n(&s_real_osal_unreg_cb, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_osal_unreg_qcb_t)dlsym(RTLD_NEXT, "osal_unreg_msg_queue_cb");
+        if (fn) {
+            __atomic_store_n(&s_real_osal_unreg_cb, fn, __ATOMIC_RELEASE);
+        }
+    }
+    int rc = fn ? fn(msg_id, handle) : -1;
+    if (rc == 0 && handle) {
+        for (uint32_t i = 0u; i < ZVP_QCB_SLOTS_MAX; ++i) {
+            if (__atomic_load_n(&s_qcb_slots[i].in_use, __ATOMIC_ACQUIRE) != 0 &&
+                __atomic_load_n(&s_qcb_slots[i].msg_id, __ATOMIC_RELAXED) == (uint32_t)msg_id &&
+                __atomic_load_n(&s_qcb_slots[i].handle, __ATOMIC_ACQUIRE) == handle) {
+                __atomic_store_n(&s_qcb_slots[i].handle, NULL, __ATOMIC_RELEASE);
+                __atomic_store_n(&s_qcb_slots[i].in_use, 0, __ATOMIC_RELEASE);
+                break;
+            }
+        }
+    }
+    return rc;
+}
+
+int _ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE(void *self, unsigned int pin_id, void *obj_msg)
+{
+    fn_mwf_objpin_send_t fn = __atomic_load_n(&s_real_mwf_pin_send, __ATOMIC_ACQUIRE);
+    if (!fn) {
+        fn = (fn_mwf_objpin_send_t)dlsym(RTLD_NEXT, "_ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE");
+        if (fn) {
+            __atomic_store_n(&s_real_mwf_pin_send, fn, __ATOMIC_RELEASE);
+        }
+    }
+    if (!zvp_runtime_is_bypassed() && obj_msg) {
+        fn_mwf_objmsg_u32_t get_cat = __atomic_load_n(&s_mwf_msg_get_cat, __ATOMIC_ACQUIRE);
+        fn_mwf_objmsg_u32_t get_mid = __atomic_load_n(&s_mwf_msg_get_mid, __ATOMIC_ACQUIRE);
+        if (!get_cat) {
+            get_cat = (fn_mwf_objmsg_u32_t)dlsym(RTLD_DEFAULT, "_ZNK3MWF6ObjMsg13GetCategoryIdEv");
+            if (get_cat) __atomic_store_n(&s_mwf_msg_get_cat, get_cat, __ATOMIC_RELEASE);
+        }
+        if (!get_mid) {
+            get_mid = (fn_mwf_objmsg_u32_t)dlsym(RTLD_DEFAULT, "_ZNK3MWF6ObjMsg12GetMessageIdEv");
+            if (get_mid) __atomic_store_n(&s_mwf_msg_get_mid, get_mid, __ATOMIC_RELEASE);
+        }
+        if (get_cat && get_mid) {
+            uint32_t cat = get_cat(obj_msg);
+            uint32_t mid = get_mid(obj_msg);
+            if ((cat == 0x2008u && (mid == 0x1001u || mid == 0x1002u)) ||
+                (cat == 0x200Au && mid == 0x100Cu)) {
+                zvp_probe_rec_t rec;
+                memset(&rec, 0, sizeof(rec));
+                rec.kind = (uint8_t)ZVP_PROBE_EXP_NOTIFY;
+                rec.lr   = (uintptr_t)__builtin_return_address(0);
+                rec.u0   = (uint32_t)pin_id;
+                rec.u1   = (cat << 16) | (mid & 0xFFFFu);
+                rec.u2   = 0u;
+                memcpy(rec.tag, "Pin", 4u);
+                probe_push(&rec);
+            }
+        }
+    }
+    return fn ? fn(self, pin_id, obj_msg) : -1;
+}
+
 /* ============================================================================
  * UI 主线程地址解析与日志转储
  * ========================================================================== */
@@ -1294,6 +1550,22 @@ void zvp_capture_probe_drain_logs(void)
         if (!__atomic_load_n(&s_real_osal_dir, __ATOMIC_RELAXED)) {
             fn_osal_c_msg_t f = (fn_osal_c_msg_t)dlsym(RTLD_NEXT, "osal_snd_sync_direct");
             if (f) __atomic_store_n(&s_real_osal_dir, f, __ATOMIC_RELEASE);
+        }
+        if (!__atomic_load_n(&s_real_osal_rcv, __ATOMIC_RELAXED)) {
+            fn_osal_rcv_tmo_t f = (fn_osal_rcv_tmo_t)dlsym(RTLD_NEXT, "osal_rcv_msg_tmo");
+            if (f) __atomic_store_n(&s_real_osal_rcv, f, __ATOMIC_RELEASE);
+        }
+        if (!__atomic_load_n(&s_real_osal_reg_cb, __ATOMIC_RELAXED)) {
+            fn_osal_reg_qcb_t f = (fn_osal_reg_qcb_t)dlsym(RTLD_NEXT, "osal_reg_msg_queue_cb");
+            if (f) __atomic_store_n(&s_real_osal_reg_cb, f, __ATOMIC_RELEASE);
+        }
+        if (!__atomic_load_n(&s_real_osal_unreg_cb, __ATOMIC_RELAXED)) {
+            fn_osal_unreg_qcb_t f = (fn_osal_unreg_qcb_t)dlsym(RTLD_NEXT, "osal_unreg_msg_queue_cb");
+            if (f) __atomic_store_n(&s_real_osal_unreg_cb, f, __ATOMIC_RELEASE);
+        }
+        if (!__atomic_load_n(&s_real_mwf_pin_send, __ATOMIC_RELAXED)) {
+            fn_mwf_objpin_send_t f = (fn_mwf_objpin_send_t)dlsym(RTLD_NEXT, "_ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE");
+            if (f) __atomic_store_n(&s_real_mwf_pin_send, f, __ATOMIC_RELEASE);
         }
     }
 
@@ -1471,6 +1743,25 @@ void zvp_capture_probe_drain_logs(void)
         case ZVP_PROBE_MARGIN_SYNC:
             zvp_logf("cap_probe SetMarginSync [%s] a=(0x%x,0x%x,0x%x) rc=%d",
                      caller, (unsigned)rec.u0, (unsigned)rec.u1, (unsigned)rec.u2, (int)rec.rc);
+            break;
+        case ZVP_PROBE_EXP_NOTIFY:
+            if (strcmp(rec.tag, "Pin") == 0) {
+                zvp_logf("cap_probe ExpPin [%s] pin=0x%x msg=0x%08x",
+                         caller, (unsigned)rec.u0, (unsigned)rec.u1);
+            } else {
+                uint16_t cmd = (uint16_t)(rec.u1 >> 16);
+                uint16_t len = (uint16_t)(rec.u1 & 0xFFFFu);
+                uint32_t seq = (uint32_t)rec.raw[4] | ((uint32_t)rec.raw[5] << 8) |
+                               ((uint32_t)rec.raw[6] << 16) | ((uint32_t)rec.raw[7] << 24);
+                uint32_t mem = (uint32_t)rec.raw[12] | ((uint32_t)rec.raw[13] << 8) |
+                               ((uint32_t)rec.raw[14] << 16) | ((uint32_t)rec.raw[15] << 24);
+                uint32_t ord = (uint32_t)rec.raw[16] | ((uint32_t)rec.raw[17] << 8) |
+                               ((uint32_t)rec.raw[18] << 16) | ((uint32_t)rec.raw[19] << 24);
+                format_hex48(rec.raw, (len < 28u) ? len : 28u, hexbuf, sizeof(hexbuf));
+                zvp_logf("cap_probe ExpRx[%s] [%s] mid=0x%08x cmd=0x%04x len=%u trig=%u seq=%u mem=%u ord=%u d=%s",
+                         rec.tag, caller, (unsigned)rec.u0, (unsigned)cmd, (unsigned)len,
+                         (unsigned)rec.u2, (unsigned)seq, (unsigned)mem, (unsigned)ord, hexbuf);
+            }
             break;
         default:
             break;

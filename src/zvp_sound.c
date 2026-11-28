@@ -1730,3 +1730,120 @@ void zvp_sound_reset(zvp_sound_mgr_t *mgr)
     }
     sound_logf("sound 全量复位完成: 已还原 SoundTable 并清除缓存文件");
 }
+
+static inline uint16_t read_u16_le_sound(const uint8_t *p)
+{
+    return (uint16_t)(((uint16_t)p[1] << 8) | (uint16_t)p[0]);
+}
+
+static inline uint32_t read_u32_le_sound(const uint8_t *p)
+{
+    return (uint32_t)p[0] |
+           ((uint32_t)p[1] << 8) |
+           ((uint32_t)p[2] << 16) |
+           ((uint32_t)p[3] << 24);
+}
+
+bool zvp_shutter_parse_osal_exposure_pkt(const uint8_t *pkt,
+                                         uint32_t len,
+                                         zvp_shutter_exp_pkt_t *out)
+{
+    if (!pkt || len < 28u || pkt[0] != 4u) {
+        return false;
+    }
+    uint16_t cmd = read_u16_le_sound(pkt + 2u);
+    if (cmd != ZVP_OSAL_NOTIFY_CAPTURE_START &&
+        cmd != ZVP_OSAL_NOTIFY_EXPOSURE &&
+        cmd != ZVP_OSAL_NOTIFY_CONT_COUNT) {
+        return false;
+    }
+    uint32_t flag = read_u32_le_sound(pkt + 8u);
+    if (flag != ZVP_OSAL_NOTIFY_FLAG_EXPOSURE) {
+        return false;
+    }
+    if (out) {
+        out->cmd     = cmd;
+        out->seq     = read_u32_le_sound(pkt + 4u);
+        out->flag    = flag;
+        out->member  = read_u32_le_sound(pkt + 12u);
+        out->ordinal = read_u32_le_sound(pkt + 16u);
+    }
+    return true;
+}
+
+void zvp_shutter_burst_init(zvp_shutter_burst_tracker_t *tr)
+{
+    if (!tr) {
+        return;
+    }
+    memset(tr, 0, sizeof(*tr));
+}
+
+static bool shutter_burst_try_lock(zvp_shutter_burst_tracker_t *tr)
+{
+    return __sync_bool_compare_and_swap(&tr->lock, 0, 1);
+}
+
+static void shutter_burst_unlock(zvp_shutter_burst_tracker_t *tr)
+{
+    __sync_synchronize();
+    tr->lock = 0;
+}
+
+bool zvp_shutter_should_play_on_key(zvp_shutter_burst_tracker_t *tr, uint64_t now_ms)
+{
+    if (!tr || !shutter_burst_try_lock(tr)) {
+        return false;
+    }
+    bool fire = (tr->last_trig_ms == 0u) ||
+                (now_ms >= tr->last_trig_ms &&
+                 (now_ms - tr->last_trig_ms) >= ZVP_SHUTTER_BURST_MIN_GAP_MS);
+    if (fire) {
+        tr->last_trig_ms = now_ms;
+        tr->last_key_trig_ms = now_ms;
+        tr->key_trig_count++;
+    }
+    shutter_burst_unlock(tr);
+    return fire;
+}
+
+bool zvp_shutter_should_play_on_exposure(zvp_shutter_burst_tracker_t *tr,
+                                         const zvp_shutter_exp_pkt_t *pkt,
+                                         uint64_t now_ms)
+{
+    if (!tr || !pkt || pkt->cmd != ZVP_OSAL_NOTIFY_EXPOSURE) {
+        return false;
+    }
+    if (!shutter_burst_try_lock(tr)) {
+        return false;
+    }
+    bool dup = tr->has_last_pkt &&
+               tr->last_seq == pkt->seq &&
+               tr->last_member == pkt->member &&
+               tr->last_ordinal == pkt->ordinal;
+    bool fire = false;
+    if (!dup) {
+        tr->last_seq = pkt->seq;
+        tr->last_member = pkt->member;
+        tr->last_ordinal = pkt->ordinal;
+        tr->has_last_pkt = true;
+
+        bool key_recent = (tr->last_key_trig_ms != 0u) &&
+                          (now_ms >= tr->last_key_trig_ms) &&
+                          ((now_ms - tr->last_key_trig_ms) < ZVP_SHUTTER_FIRST_EXP_SUPPRESS_MS);
+        bool gap_ok = (tr->last_trig_ms == 0u) ||
+                      (now_ms >= tr->last_trig_ms &&
+                       (now_ms - tr->last_trig_ms) >= ZVP_SHUTTER_BURST_MIN_GAP_MS);
+        if (!key_recent && gap_ok) {
+            tr->last_trig_ms = now_ms;
+            tr->exp_trig_count++;
+            fire = true;
+        } else {
+            tr->exp_dup_count++;
+        }
+    } else {
+        tr->exp_dup_count++;
+    }
+    shutter_burst_unlock(tr);
+    return fire;
+}

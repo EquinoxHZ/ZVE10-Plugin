@@ -1576,7 +1576,7 @@ static void lut_scan_fsys_dir(const char *dir_path,
             const char *fname = NULL;
             memcpy(&fname, find_info + 0u, sizeof(fname));
             uint8_t attr = find_info[38u];
-            if (fname && fname[0] && (attr & 0x10u) == 0u && lut_ends_with_bin_ci(fname)) {
+            if (fname && fname[0] && fname[0] != '.' && (attr & 0x10u) == 0u && lut_ends_with_bin_ci(fname)) {
                 char full[ZVP_LUT_SD_PATH_LEN];
                 int fn = snprintf(full, sizeof(full), "%s/%s", dir_path, fname);
                 if (fn > 0 && (size_t)fn < sizeof(full)) {
@@ -1599,7 +1599,7 @@ static void lut_scan_posix_dir(const char *dir_path,
     if (!d) return;
     struct dirent *ent;
     while (*io_count < max_items && (ent = readdir(d)) != NULL) {
-        if (lut_ends_with_bin_ci(ent->d_name)) {
+        if (ent->d_name[0] != '.' && lut_ends_with_bin_ci(ent->d_name)) {
             char full[ZVP_LUT_SD_PATH_LEN];
             int n = snprintf(full, sizeof(full), "%s/%s", dir_path, ent->d_name);
             if (n > 0 && (size_t)n < sizeof(full)) {
@@ -1667,6 +1667,8 @@ int zvp_bridge_init_lut_ops(zvp_lut_platform_ops_t *out_lut_ops)
     out_lut_ops->default_ko_len      = ZVP_LUT_G_ZVP_FL4_KO_BLOB_SIZE;
     out_lut_ops->default_bundle_data = g_zvp_lut_default_bundle_blob;
     out_lut_ops->default_bundle_len  = ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE;
+    out_lut_ops->fuji12_bundle_data  = g_zvp_lut_fuji12_bundle_blob;
+    out_lut_ops->fuji12_bundle_len   = ZVP_LUT_G_ZVP_LUT_FUJI12_BUNDLE_BLOB_SIZE;
     return 0;
 }
 
