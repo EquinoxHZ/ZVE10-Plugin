@@ -110,14 +110,14 @@ The main menu contains **10 entries**. **Filter (Creative Look + LUT)**, **5G Wi
 | # | Menu Entry | Status | Description |
 | :---: | :--- | :---: | :--- |
 | 1 | **Filter (`滤镜`)** | ✅ Ready | Creative Look + LUT unified: 18-look default & 12-look Fuji built-ins, 7-axis tuning, SD `.bin` hot-import |
-| 2 | **5G WiFi** | ✅ Ready | One-tap 5GHz unlock with `Auto` and 9 selectable channels |
-| 3 | **Share (`共享`)** | 🚧 Planned | Reserved menu slot; planned for LAN / FTP photo transfer |
-| 4 | **Shutter Sound (`快门音`)** | ✅ Ready | 2 built-in presets, SD card WAV support, and shooting mini widget |
-| 5 | **Color Cal (`校色`)** | ✅ Ready | 11-bit LCD-only display calibration (8 axes, 5 presets, one-tap original compare) |
-| 6 | **Aspect Ratio (`比例`)** | ✅ Ready | 12 framing ratio masks, adjustable opacity, and rule-of-thirds guides |
-| 7 | **USB Rec (`外录`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
-| 8 | **Oversampling (`超采`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
-| 9 | **2K cRAW (`cRAW`)** | 🧪 Experimental | Experimental 2K in-memory cRAW test controls and telemetry |
+| 2 | **Shutter Sound (`快门音`)** | ✅ Ready | 2 built-in presets, SD WAV, per-frame burst trigger, and shooting mini widget |
+| 3 | **Aspect Ratio (`比例`)** | ✅ Ready | 12 framing ratio masks, adjustable opacity, and rule-of-thirds guides |
+| 4 | **Color Cal (`校色`)** | ✅ Ready | 11-bit LCD-only display calibration (8 axes, 5 presets, one-tap original compare) |
+| 5 | **5G WiFi** | ✅ Ready | One-tap 5GHz unlock with `Auto` and 9 selectable channels |
+| 6 | **2K cRAW (`cRAW`)** | 🧪 Experimental | Experimental 2K in-memory cRAW test controls and telemetry |
+| 7 | **Share (`共享`)** | 🚧 Planned | Reserved menu slot; planned for LAN / FTP photo transfer |
+| 8 | **USB Rec (`外录`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
+| 9 | **Oversampling (`超采`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
 | 10 | **Settings (`设置`)** | ✅ Ready | C1 trigger mode, 180° flip adaptation, Native Menu/Fn touch toggle, and full safe reset |
 
 ---

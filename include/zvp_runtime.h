@@ -96,14 +96,14 @@ void zvp_lvgl_port_push_key(zvp_lvgl_port_t *port, uint32_t lv_key);
 
 typedef enum {
     ZVP_PAGE_LUT = 0,
-    ZVP_PAGE_WIFI5G = 1,
-    ZVP_PAGE_FILE_SHARE = 2,
-    ZVP_PAGE_CUSTOM_SHUTTER = 3,
-    ZVP_PAGE_COLOR_CAL = 4,
-    ZVP_PAGE_ASPECT_RATIO = 5,
-    ZVP_PAGE_USB_REC = 6,
-    ZVP_PAGE_1080P_OVERSAMPLE = 7,
-    ZVP_PAGE_2K_CRAW = 8,
+    ZVP_PAGE_CUSTOM_SHUTTER = 1,
+    ZVP_PAGE_ASPECT_RATIO = 2,
+    ZVP_PAGE_COLOR_CAL = 3,
+    ZVP_PAGE_WIFI5G = 4,
+    ZVP_PAGE_2K_CRAW = 5,
+    ZVP_PAGE_FILE_SHARE = 6,
+    ZVP_PAGE_USB_REC = 7,
+    ZVP_PAGE_1080P_OVERSAMPLE = 8,
     ZVP_PAGE_SETTINGS = 9,
     ZVP_PAGE_COUNT
 } zvp_ui_page_t;

@@ -1183,7 +1183,7 @@ static void build_wifi5g_page(zvp_ui_t *ui, lv_obj_t *page)
 static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
 {
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(page, 10, 0);
+    lv_obj_set_style_pad_row(page, 8, 0);
     lv_obj_set_scrollbar_mode(page, LV_SCROLLBAR_MODE_OFF);
     lv_obj_add_flag(page, LV_OBJ_FLAG_SCROLLABLE);
 
@@ -1239,9 +1239,9 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_event_cb(ui->badge_native_touch, on_native_touch_badge_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 4. 安全复位大卡片 */
-    lv_obj_t *rec_card = create_card(page, 430, 128);
+    lv_obj_t *rec_card = create_card(page, 430, 116);
     lv_obj_set_flex_flow(rec_card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(rec_card, 8, 0);
+    lv_obj_set_style_pad_row(rec_card, 6, 0);
 
     ui->btn_recovery = lv_button_create(rec_card);
     lv_obj_set_size(ui->btn_recovery, 400, 62);
@@ -1252,8 +1252,9 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
 
     ui->lbl_recovery = make_label(rec_card, "就绪", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    /* 5. 卡控熔断门禁简况 */
+    /* 5. 卡控熔断门禁简况与开源声明 */
     ui->lbl_gate_info = make_label(page, "卡控: 已插卡激活 · B:/ZVP_OFF 可禁用", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(page, "免费开源 · 严禁倒卖", &zvp_font_zh18, ZVP_COLOR_WHITE);
 }
 
 static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
@@ -1956,14 +1957,14 @@ void zvp_ui_build(zvp_ui_t *ui)
 
     static const char *nav_titles[ZVP_PAGE_COUNT] = {
         "滤镜",
-        "5G WiFi",
-        "共享",
         "快门音",
-        "校色",
         "比例",
+        "校色",
+        "5G WiFi",
+        "cRAW",
+        "共享",
         "外录",
         "超采",
-        "cRAW",
         "设置"
     };
     for (int i = 0; i < ZVP_PAGE_COUNT; ++i) {
@@ -2869,7 +2870,9 @@ void zvp_ui_refresh(zvp_ui_t *ui)
             lv_obj_t *lbl_title = lv_obj_get_child(row, 0);
             lv_obj_t *lbl_badge = ui->lut_row_badges[r];
             char row_buf[80];
-            const char *name = (slot < nslots) ? rt->lut.look_names[slot] : "LUT";
+            const char *name = (slot < nslots)
+                                   ? zvp_lut_short_display_name(rt->lut.look_ids[slot], rt->lut.look_names[slot])
+                                   : "LUT";
             snprintf(row_buf, sizeof(row_buf), "%02u %s", (unsigned)slot, name);
             if (lbl_title) {
                 const char *cur_txt = lv_label_get_text(lbl_title);
@@ -2880,7 +2883,9 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 
             bool is_active = (slot > 0u && slot == cur_sel);
             if (lbl_title) {
-                lv_label_long_mode_t want_mode = is_active ? LV_LABEL_LONG_SCROLL : LV_LABEL_LONG_CLIP;
+                lv_label_long_mode_t want_mode = (is_active || ui->focused_obj == row)
+                                                     ? LV_LABEL_LONG_SCROLL
+                                                     : LV_LABEL_LONG_CLIP;
                 if (lv_label_get_long_mode(lbl_title) != want_mode) {
                     lv_label_set_long_mode(lbl_title, want_mode);
                 }

@@ -2014,6 +2014,19 @@ static void test_lut_core_and_bundle(void)
     assert(zvp_lut_hot_import_bytes(&ctx, g_zvp_lut_default_bundle_blob, ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE, 14, true) == 0);
     assert(g_mock_lut_hot_commits == commits_before + 1);
     assert(strcmp(ctx.look_ids[14], "fuji-pnhi") == 0);
+
+    /* 8g. UI 简写映射: 富士/理光按 ID 与原名双匹配简写，更新包不失效，自定义包原样透传 */
+    assert(strcmp(zvp_lut_short_display_name("fuji-cc", "ClassicChrome"), "CC") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-nc", "ClassicNeg"), "NC") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-nn", "NostalgicNeg"), "NN") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-pnhi", "ProNegHi"), "PNH") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-pnh", "ProNegHi"), "PNH") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-reala", "RealaAce"), "RA") == 0);
+    assert(strcmp(zvp_lut_short_display_name("fuji-ebb", "BleachBypass"), "EBB") == 0);
+    assert(strcmp(zvp_lut_short_display_name("ricoh-gr-pos", "GR_Positive"), "GR+") == 0);
+    assert(strcmp(zvp_lut_short_display_name("ricoh-gr-neg", "GR_Negative"), "GR-") == 0);
+    assert(strcmp(zvp_lut_short_display_name("custom-new-id", "ClassicChrome"), "CC") == 0);
+    assert(strcmp(zvp_lut_short_display_name("custom-2383", "Kodak2383"), "Kodak2383") == 0);
 }
 
 #include "zvp_menu_touch.h"

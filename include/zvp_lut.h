@@ -183,6 +183,7 @@ bool     zvp_lut_adjust_valid(zvp_lut_adjust_t a);
 bool     zvp_lut_sharpness_valid(int value);
 uint32_t zvp_lut_pack_adjust(zvp_lut_adjust_t a);
 zvp_lut_adjust_t zvp_lut_unpack_adjust(uint32_t bits);
+const char *zvp_lut_short_display_name(const char *look_id, const char *raw_name);
 
 /* 上层生命周期与控制接口 */
 void zvp_lut_init(zvp_lut_ctx_t *ctx, const zvp_lut_platform_ops_t *ops);

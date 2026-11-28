@@ -1212,3 +1212,46 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
     free(tmp);
     return irc;
 }
+
+const char *zvp_lut_short_display_name(const char *look_id, const char *raw_name)
+{
+    static const struct {
+        const char *id;
+        const char *name;
+        const char *short_name;
+    } k_short_map[] = {
+        { "fuji-cc",      "ClassicChrome", "CC"  },
+        { "fuji-nc",      "ClassicNeg",    "NC"  },
+        { "fuji-nn",      "NostalgicNeg",  "NN"  },
+        { "fuji-astia",   "Astia",         "AST" },
+        { "fuji-velvia",  "Velvia",        "VLV" },
+        { "fuji-pnhi",    "ProNegHi",      "PNH" },
+        { "fuji-pnh",     NULL,            "PNH" },
+        { "fuji-pnstd",   "ProNegStd",     "PNS" },
+        { "fuji-pns",     NULL,            "PNS" },
+        { "fuji-provia",  "Provia",        "PRV" },
+        { "fuji-reala",   "RealaAce",      "RA"  },
+        { "fuji-eterna",  "Eterna",        "ET"  },
+        { "fuji-ebb",     "BleachBypass",  "EBB" },
+        { "fuji-acros",   "Acros",         "AC"  },
+        { "ricoh-gr-pos", "GR_Positive",   "GR+" },
+        { "ricoh-gr-neg", "GR_Negative",   "GR-" },
+    };
+    const size_t n = sizeof(k_short_map) / sizeof(k_short_map[0]);
+    if (look_id && look_id[0]) {
+        for (size_t i = 0u; i < n; i++) {
+            if (strcmp(look_id, k_short_map[i].id) == 0) {
+                return k_short_map[i].short_name;
+            }
+        }
+    }
+    if (raw_name && raw_name[0]) {
+        for (size_t i = 0u; i < n; i++) {
+            if (k_short_map[i].name && strcmp(raw_name, k_short_map[i].name) == 0) {
+                return k_short_map[i].short_name;
+            }
+        }
+        return raw_name;
+    }
+    return "LUT";
+}
