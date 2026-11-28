@@ -1,4 +1,5 @@
 #include "zvp_lut.h"
+#include "zvp_i18n.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -288,7 +289,7 @@ static int parse_bundle_into_ctx(zvp_lut_ctx_t *ctx, const uint8_t *bytes, size_
         ctx->default_adjust[i].strength10 = 10u;
         ctx->adjust[i].strength10 = 10u;
     }
-    snprintf(ctx->look_names[0], sizeof(ctx->look_names[0]), "%s", "关闭 LUT (原厂)");
+    snprintf(ctx->look_names[0], sizeof(ctx->look_names[0]), "%s", ZVP_TR("关闭 LUT (原厂)", "LUT OFF (Stock)"));
 
     for (uint32_t i = 1u; i <= count; i++) {
         const uint8_t *e = bytes + ZVP_LUT_BUNDLE_HEADER + (i - 1u) * ZVP_LUT_BUNDLE_ENTRY;
@@ -454,13 +455,13 @@ void zvp_lut_init(zvp_lut_ctx_t *ctx, const zvp_lut_platform_ops_t *ops)
     }
     ctx->native_sharpness = ZVP_LUT_SHARPNESS_NATIVE;
     ctx->num_slots = 1u;
-    snprintf(ctx->look_names[0], sizeof(ctx->look_names[0]), "%s", "关闭 LUT (原厂)");
+    snprintf(ctx->look_names[0], sizeof(ctx->look_names[0]), "%s", ZVP_TR("关闭 LUT (原厂)", "LUT OFF (Stock)"));
     for (uint32_t i = 0u; i < ZVP_LUT_NUM_SLOTS; i++) {
         ctx->sharpness[i] = ZVP_LUT_SHARPNESS_NATIVE;
         ctx->default_adjust[i].strength10 = 10u;
         ctx->adjust[i].strength10 = 10u;
     }
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", "待机 · 按需加载 zvc_fl4.ko");
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", ZVP_TR("待机 · 按需加载 zvc_fl4.ko", "Standby · Lazy load zvc_fl4.ko"));
     ctx->initialized = true;
 }
 
@@ -483,14 +484,14 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
 
     if (!disk_ok) {
         if (!ctx->ops.default_bundle_data || ctx->ops.default_bundle_len == 0u) {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", "未找到有效 ZVLOOK01 滤镜包");
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", ZVP_TR("未找到有效 ZVLOOK01 滤镜包", "No valid ZVLOOK01 bundle"));
             return -ENOENT;
         }
         int prc = parse_bundle_into_ctx(ctx,
                                         (const uint8_t *)ctx->ops.default_bundle_data,
                                         ctx->ops.default_bundle_len);
         if (prc != 0) {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "内嵌滤镜包校验失败 rc=%d", prc);
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("内嵌滤镜包校验失败 rc=%d", "Embedded bundle invalid rc=%d"), prc);
             return prc;
         }
         ctx->bundle_from_embedded = true;
@@ -501,9 +502,9 @@ int zvp_lut_load_bundle_and_cfg(zvp_lut_ctx_t *ctx)
     }
 
     load_cfg_from_disk(ctx);
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "就绪 (%u款%s) · 当前: %s",
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("就绪 (%u款%s) · 当前: %s", "Ready (%u%s) · Cur: %s"),
              (unsigned)(ctx->num_slots > 0u ? ctx->num_slots - 1u : 0u),
-             ctx->bundle_from_embedded ? "/内置" : "/闪存",
+             ctx->bundle_from_embedded ? ZVP_TR("/内置", "/Built-in") : ZVP_TR("/闪存", "/Flash"),
              ctx->look_names[ctx->active_sel]);
     return 0;
 }
@@ -542,7 +543,7 @@ int zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx)
         int krc = ctx->ops.init_module(ctx->ops.default_ko_data, ctx->ops.default_ko_len, "");
         ctx->last_kmod_rc = krc;
         if (krc != 0 && krc != -EEXIST) {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "加载 zvc_fl4.ko 失败 rc=%d", krc);
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("加载 zvc_fl4.ko 失败 rc=%d", "Load zvc_fl4.ko failed rc=%d"), krc);
             return krc;
         }
         ctx->kmod_loaded = true;
@@ -567,7 +568,7 @@ int zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx)
         if (rc != 0) {
             (void)catalog_cmd(ctx, ZVP_LUT_CAT_ABORT, 0u);
             ctx->last_catalog_rc = (int)rc;
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "上载LUT目录失败 rc=%d", (int)rc);
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("上载LUT目录失败 rc=%d", "Upload LUT catalog failed rc=%d"), (int)rc);
             return (int)rc;
         }
         ctx->last_catalog_rc = 0;
@@ -613,7 +614,7 @@ int zvp_lut_select_slot(zvp_lut_ctx_t *ctx, uint32_t sel, bool persist_cfg, bool
         } else {
             ctx->cfg_dirty = true;
         }
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", "已关闭 LUT · 保持原厂成像");
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", ZVP_TR("已关闭 LUT · 保持原厂成像", "LUT OFF · Stock look"));
         return 0;
     }
 
@@ -624,7 +625,7 @@ int zvp_lut_select_slot(zvp_lut_ctx_t *ctx, uint32_t sel, bool persist_cfg, bool
 
     int arc = apply_kernel_selection(ctx, sel);
     if (arc != 0) {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "应用LUT[%u]失败 rc=%d", (unsigned)sel, arc);
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("应用LUT[%u]失败 rc=%d", "Apply LUT[%u] failed rc=%d"), (unsigned)sel, arc);
         return arc;
     }
 
@@ -639,9 +640,9 @@ int zvp_lut_select_slot(zvp_lut_ctx_t *ctx, uint32_t sel, bool persist_cfg, bool
     }
 
     if (sel == 0u) {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已关闭 LUT (preview rc=%d)", ctx->last_preview.rc);
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("已关闭 LUT (preview rc=%d)", "LUT OFF (preview rc=%d)"), ctx->last_preview.rc);
     } else {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已启用 [%u/%u] %s",
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("已启用 [%u/%u] %s", "Active [%u/%u] %s"),
                  (unsigned)sel, (unsigned)(ctx->num_slots - 1u), ctx->look_names[sel]);
     }
     return 0;
@@ -710,7 +711,7 @@ int zvp_lut_force_refresh(zvp_lut_ctx_t *ctx)
         (void)apply_kernel_selection(ctx, 0u);
     }
     refresh_preview_if_needed(ctx, ctx->active_sel);
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "刷新预览完成 rc=%d (style=%d)",
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("刷新预览完成 rc=%d (style=%d)", "Preview updated rc=%d (style=%d)"),
              ctx->last_preview.rc, ctx->last_preview.style);
     return ctx->last_preview.rc;
 }
@@ -1036,11 +1037,11 @@ int zvp_lut_scan_sd_bundles(zvp_lut_ctx_t *ctx,
     uint32_t total = sd_cnt;
     append_embedded_item(ctx, out_items, max_items, &total,
                          ctx->ops.default_bundle_data, ctx->ops.default_bundle_len,
-                         "内置默认", ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
+                         ZVP_TR("内置默认", "Built-in Def"), ZVP_LUT_EMBED_DEFAULT_PATH, 1u);
     if (has_fuji12) {
         append_embedded_item(ctx, out_items, max_items, &total,
                              ctx->ops.fuji12_bundle_data, ctx->ops.fuji12_bundle_len,
-                             "内置富士12", ZVP_LUT_EMBED_FUJI12_PATH, 2u);
+                             ZVP_TR("内置富士12", "Built-in F12"), ZVP_LUT_EMBED_FUJI12_PATH, 2u);
     }
 
     if (out_count) *out_count = total;
@@ -1059,7 +1060,7 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
     uint32_t new_count = 0u, new_digest = 0u;
     int vrc = zvp_lut_validate_bundle(bytes, size, &new_count, &new_digest);
     if (vrc != 0) {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "滤镜包校验失败 rc=%d", vrc);
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("滤镜包校验失败 rc=%d", "Bundle verify failed rc=%d"), vrc);
         return vrc;
     }
 
@@ -1130,7 +1131,7 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         if (rc != 0) {
             (void)catalog_cmd(ctx, ZVP_LUT_CAT_HOT_ABORT, 0u);
             ctx->last_catalog_rc = (int)rc;
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "热导入失败 rc=%d", (int)rc);
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("热导入失败 rc=%d", "Hot import failed rc=%d"), (int)rc);
             return (int)rc;
         }
         ctx->last_catalog_rc = 0;
@@ -1166,9 +1167,9 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         }
     }
 
-    const char *src_tag = (ctx->active_embed_kind == 2u) ? "内置富士12" :
-                          (is_embedded ? "内置默认" : "SD卡");
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已热导入 %u 款 (%s)",
+    const char *src_tag = (ctx->active_embed_kind == 2u) ? ZVP_TR("内置富士12", "Built-in F12") :
+                          (is_embedded ? ZVP_TR("内置默认", "Built-in Def") : ZVP_TR("SD卡", "SD"));
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("已热导入 %u 款 (%s)", "Imported %u (%s)"),
              (unsigned)new_count, src_tag);
     return 0;
 }
@@ -1205,7 +1206,7 @@ int zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item)
     int rrc = reader(item->path, tmp, ZVP_LUT_BUNDLE_MAX_BYTES, &got);
     if (rrc != 0) {
         free(tmp);
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "读取失败 rc=%d", rrc);
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), ZVP_TR("读取失败 rc=%d", "Read failed rc=%d"), rrc);
         return rrc;
     }
     int irc = zvp_lut_hot_import_bytes(ctx, tmp, got, -1, false);

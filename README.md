@@ -63,7 +63,7 @@
 >
 > **执行前必读**：如果你正在帮用户编译、校验或安装本插件到真机，请**先完整阅读** `SKILL.md` 中的检查清单与安全约束（包括：严禁并发执行 USB / `camtool` 命令、编译后必跑 `verify_elf_abi.py` 校验、先执行 `--check` 再 `--stage-tmp` 与 `--enable-preload`）。
 >
-> **普通用户小贴士**：不会手动命令行也没关系，直接让你的 AI 编程助手（如 Antigravity / Claude Code / Cursor 等）读取本项目的 `.agents/skills/zve10-plugin-install/SKILL.md` 并连接相机 USB，即可由 Agent 一步步帮你完成检测与安装。
+> **普通用户小贴士**：不会手动命令行也没关系，直接让你的 AI 编程助手（如 Antigravity / Claude Code / Cursor 等）读取本项目的 `.agents/skills/zve10-plugin-install/SKILL.md` 并连接相机 USB，即可由 Agent **按你的语言偏好自动选择中文/英文版** 并一步步帮你完成检测与安装。
 
 ---
 
@@ -149,7 +149,9 @@
 <summary><b>点此展开：编译环境、测试命令、相机载入与项目目录（面向开发者与进阶用户）</b></summary>
 
 ### 1. 环境准备
-- **仅直接推送使用**：安装 [`uv`](https://docs.astral.sh/uv/)，并使用 `git clone --recursive`（或运行 `git submodule update --init third_party/camtool third_party/pmca`）获取内置调试工具与认证层，即可直接将预编译产物 [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so) 推送到相机。
+- **仅直接推送使用**：安装 [`uv`](https://docs.astral.sh/uv/)，并使用 `git clone --recursive`（或运行 `git submodule update --init third_party/camtool third_party/pmca`）获取内置调试工具与认证层，即可直接推送双语预编译产物：
+  - **简体中文版（默认）**：[`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so)
+  - **英文轻量版**：[`prebuilt/libzve10plugin-en.so`](prebuilt/libzve10plugin-en.so)（裁剪中文字库，体积更小）
 - **自行修改编译**（可选）：
   - 主机测试：Linux / WSL2（`cmake`、`gcc`）
   - 交叉编译：`arm-linux-gnueabi-gcc` / `arm-linux-gnueabi-g++`
@@ -165,20 +167,24 @@ cmake -S . -B build-host -DZVP_BUILD_HOST_TESTS=ON
 cmake --build build-host -j
 ctest --test-dir build-host --output-on-failure
 
-# 3. 交叉编译适用于 ZV-E10 的 ARMv7 软浮点库
+# 3. 交叉编译适用于 ZV-E10 的 ARMv7 软浮点库（中文默认 / 英文版加 -DZVP_LANG_EN=ON）
 cmake -S . -B build-arm -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake
 cmake --build build-arm -j
+
+cmake -S . -B build-arm-en -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake -DZVP_LANG_EN=ON
+cmake --build build-arm-en -j
 ```
 ```powershell
-# 校验 ELF 与 glibc 2.11.2 兼容性（可校验 build-arm 或 prebuilt 产物）
+# 校验 ELF 与 glibc 2.11.2 兼容性（可校验 build-arm* 或 prebuilt 中英文产物）
 uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin.so
+uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin-en.so
 
-# 若修改了 UI 中文文案，重新生成精简字体
+# 若修改了 UI 文案，重新生成中英文子集字库
 uv run --with pillow python tools/gen_zh_font.py
 ```
 
 ### 3. 通过电脑连接相机载入体验
-部署脚本默认会自动优先使用 `build-arm/libzve10plugin.so`，若未编译则直接使用仓库内置的 `prebuilt/libzve10plugin.so`，并自动调用内置子模块 `third_party/camtool/cam.py`（也可通过 `--cam-py` / `ZVP_CAM_PY` 指定其他路径）。
+部署脚本支持 `--lang zh`（中文默认）与 `--lang en`（英文轻量版），会自动优先选用对应的本地 `build-arm*` 编译产物，若未编译则回退使用 `prebuilt/libzve10plugin.so` 或 `prebuilt/libzve10plugin-en.so`，并自动调用内置子模块 `third_party/camtool/cam.py`（也可通过 `--cam-py` / `ZVP_CAM_PY` 指定其他路径）。
 
 1. **配置 Windows USB 驱动（首次需要）**：下载并运行 [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe)，相机开机且 USB 连接模式设为 **大容量存储** 后接上电脑；在 Zadig 勾选 `Options -> List All Devices`，为 **`054C:0D95`** 与服务模式 **`054C:0336`** 安装 **`libusbK`** 驱动。
 2. **连接注意**：相机屏幕出现 **「请检查所连接的设备」** 时**属于正常现象，绝对不能拔掉数据线**！保持联机依次执行下列命令：
@@ -190,8 +196,8 @@ uv run python tools/probe_zve10_runtime.py --check
 # 2. 查看当前 preload、warm.mode 与开机看门狗状态（只读）
 uv run python tools/probe_zve10_runtime.py --preload-status
 
-# 3. 上传插件到相机 /tmp（自动走 Jiritsu 通道并校验 ABI）
-uv run python tools/probe_zve10_runtime.py --stage-tmp
+# 3. 上传插件到相机 /tmp（自动走 Jiritsu 通道并校验 ABI；英文版加 --lang en）
+uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
 
 # 4. 启用原生 preload 引导（重启相机后生效）
 uv run python tools/probe_zve10_runtime.py --enable-preload
@@ -223,7 +229,7 @@ ZVE10-Plugin/
 ├── docs/assets/          # 静态图片资源
 ├── include/              # 核心头文件
 ├── liro/                 # 2K cRAW 纯内存钩子工程与链接脚本
-├── prebuilt/             # 预编译好的相机端共享库 (libzve10plugin.so)
+├── prebuilt/             # 预编译好的相机端共享库 (libzve10plugin.so / libzve10plugin-en.so)
 ├── src/                    # 插件源码与生成字体
 ├── tests/                  # 单元测试
 ├── third_party/

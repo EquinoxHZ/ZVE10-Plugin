@@ -1,4 +1,5 @@
 #include "zvp_color_cal.h"
+#include "zvp_i18n.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -13,12 +14,12 @@ _Static_assert(sizeof(zvp_cal_cfg_disk_t) == 24, "zvp_cal_cfg_disk_t must be 24 
 #define ZVP_CAL_GUARD_POLL_MS        500u
 
 static const zvp_cal_preset_info_t s_cal_presets[ZVP_CAL_PRESET_COUNT] = {
-    { "自定义调节",     "自定义", { {   0,   0,   0,   0,   0,   0,   0,   0 } } },
-    { "D65 标准中性",   "D65标准", { {   6,   2,   0,   2,   0,   0,   0,   0 } } },
-    { "苹果 P3 倾向",   "苹果风",  { {  10,   3,   5,   4,   4,   0,   0,   0 } } },
-    { "清晰冷白监看",   "冷白",    { {  -8,   0,   4,   6,   2,   0,   0,   0 } } },
-    { "户外高反差",     "高对比",  { {   2,   0,   6,  12,   5,   0,   0,   0 } } },
-    { "低饱和灰度向",   "低饱和",  { {   0,   0, -14,   2,   0,   0,   0,   0 } } },
+    { ZVP_TR("自定义调节", "Custom Adjust"),     ZVP_TR("自定义", "Custom"),   { {   0,   0,   0,   0,   0,   0,   0,   0 } } },
+    { ZVP_TR("D65 标准中性", "D65 Standard"),    ZVP_TR("D65标准", "D65 Std"), { {   6,   2,   0,   2,   0,   0,   0,   0 } } },
+    { ZVP_TR("苹果 P3 倾向", "Apple P3 Tone"),   ZVP_TR("苹果风", "Apple P3"), { {  10,   3,   5,   4,   4,   0,   0,   0 } } },
+    { ZVP_TR("清晰冷白监看", "Crisp Cool White"),ZVP_TR("冷白", "Cool"),       { {  -8,   0,   4,   6,   2,   0,   0,   0 } } },
+    { ZVP_TR("户外高反差", "Outdoor Hi-Con"),    ZVP_TR("高对比", "Hi-Con"),   { {   2,   0,   6,  12,   5,   0,   0,   0 } } },
+    { ZVP_TR("低饱和灰度向", "Low-Sat Neutral"), ZVP_TR("低饱和", "Low-Sat"),  { {   0,   0, -14,   2,   0,   0,   0,   0 } } },
 };
 
 uint32_t zvp_cal_crc32(const void *data, size_t len)
@@ -352,7 +353,8 @@ void zvp_color_cal_init(zvp_color_cal_ctx_t *ctx, const zvp_color_cal_platform_o
     ctx->preset_idx = ZVP_CAL_PRESET_CUSTOM;
     zvp_cal_params_zero(&ctx->params);
     ctx->initialized = true;
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "未开启 · 使用出厂面板校准");
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+             ZVP_TR("未开启 · 使用出厂面板校准", "OFF · Factory panel cal"));
 }
 
 int zvp_color_cal_capture_factory(zvp_color_cal_ctx_t *ctx)
@@ -391,7 +393,8 @@ static int apply_internal(zvp_color_cal_ctx_t *ctx)
         int crc = zvp_color_cal_capture_factory(ctx);
         if (crc != 0) {
             ctx->last_apply_rc = crc;
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "读取原厂 Slot0 失败 (%d)", crc);
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg),
+                     ZVP_TR("读取原厂 Slot0 失败 (%d)", "Read Slot0 failed (%d)"), crc);
             return crc;
         }
     }
@@ -409,15 +412,19 @@ static int apply_internal(zvp_color_cal_ctx_t *ctx)
         ctx->applied_slot0 = target;
         ctx->has_applied = true;
         if (!ctx->enabled) {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已关闭 · 还原出厂屏幕校色");
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+                     ZVP_TR("已关闭 · 还原出厂屏幕校色", "OFF · Factory cal restored"));
         } else if (ctx->compare_original) {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "对比原色中 · 临时显示出厂色彩");
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+                     ZVP_TR("对比原色中 · 临时显示出厂色彩", "Compare · Factory color"));
         } else {
-            snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已生效 · %s",
+            snprintf(ctx->last_msg, sizeof(ctx->last_msg),
+                     ZVP_TR("已生效 · %s", "Active · %s"),
                      zvp_cal_get_preset(ctx->preset_idx)->name);
         }
     } else {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "下发 VPH 槽位失败 (%d)", rc);
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg),
+                 ZVP_TR("下发 VPH 槽位失败 (%d)", "Write VPH failed (%d)"), rc);
     }
     return rc;
 }
@@ -443,13 +450,15 @@ int zvp_color_cal_boot_activate(zvp_color_cal_ctx_t *ctx)
     }
     if (rlen != sizeof(cfg) ||
         cfg.magic != ZVP_CAL_CFG_MAGIC || cfg.version != ZVP_CAL_CFG_VERSION) {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "配置格式异常，已忽略");
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+                 ZVP_TR("配置格式异常，已忽略", "Invalid cfg format, ignored"));
         return -EBADMSG;
     }
 
     uint32_t expect_crc = zvp_cal_crc32(&cfg, offsetof(zvp_cal_cfg_disk_t, crc32));
     if (cfg.crc32 != expect_crc) {
-        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "配置 CRC 校验失败，已忽略");
+        snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+                 ZVP_TR("配置 CRC 校验失败，已忽略", "Cfg CRC error, ignored"));
         return -EBADMSG;
     }
 
@@ -464,7 +473,8 @@ int zvp_color_cal_boot_activate(zvp_color_cal_ctx_t *ctx)
     if (ctx->enabled) {
         return apply_internal(ctx);
     }
-    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "已读取配置 · 当前未开启");
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+             ZVP_TR("已读取配置 · 当前未开启", "Cfg loaded · Currently OFF"));
     return 0;
 }
 

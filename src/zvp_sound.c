@@ -4,6 +4,7 @@
 
 #include "zvp_sound.h"
 #include "zvp_core.h"
+#include "zvp_i18n.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -1440,15 +1441,16 @@ void zvp_sound_scan(zvp_sound_mgr_t *mgr)
     }
 
     uint32_t sd_count = mgr->count;
-    add_item(mgr, "内置: 清脆快门", "", true, 0u);
-    add_item(mgr, "内置: 电子提示", "", true, 1u);
+    add_item(mgr, ZVP_TR("内置: 清脆快门", "Built-in: Crisp"), "", true, 0u);
+    add_item(mgr, ZVP_TR("内置: 电子提示", "Built-in: Beep"), "", true, 1u);
 
     if (sd_count > 0u) {
         snprintf(mgr->last_source_label, sizeof(mgr->last_source_label),
-                 "SD卡 %u 个 + 内置 %u 个", (unsigned)sd_count, (unsigned)(mgr->count - sd_count));
+                 ZVP_TR("SD卡 %u 个 + 内置 %u 个", "SD %u + Built-in %u"),
+                 (unsigned)sd_count, (unsigned)(mgr->count - sd_count));
     } else {
         snprintf(mgr->last_source_label, sizeof(mgr->last_source_label),
-                 "仅内置预设 (未发现SD WAV)");
+                 "%s", ZVP_TR("仅内置预设 (未发现SD WAV)", "Built-in only (No SD WAV)"));
 #if !defined(_WIN32) && !defined(ZVP_HOST_TEST)
         if (!mgr->override_dir[0] &&
             __atomic_fetch_add(&g_fsys_probe_count, 1u, __ATOMIC_RELAXED) < 3u) {

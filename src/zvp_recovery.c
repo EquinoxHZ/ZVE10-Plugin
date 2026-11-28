@@ -1,5 +1,6 @@
 #include "zvp_core.h"
 #include "zvp_abi.h"
+#include "zvp_i18n.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -10,7 +11,8 @@ void zvp_recovery_init(zvp_recovery_ctx_t *rec)
     }
     memset(rec, 0, sizeof(*rec));
     rec->phase = ZVP_REC_IDLE;
-    snprintf(rec->status_text, sizeof(rec->status_text), "就绪 (双击全量恢复默认)");
+    snprintf(rec->status_text, sizeof(rec->status_text), "%s",
+             ZVP_TR("就绪 (双击全量恢复默认)", "Ready (tap twice to reset all)"));
 }
 
 void zvp_recovery_set_full_reset_cb(zvp_recovery_ctx_t *rec,
@@ -33,7 +35,8 @@ void zvp_recovery_tick(zvp_recovery_ctx_t *rec, uint64_t now_ms)
         if (now_ms >= rec->armed_at_ms &&
             (now_ms - rec->armed_at_ms) >= ZVP_RECOVERY_ARM_TIMEOUT_MS) {
             rec->phase = ZVP_REC_IDLE;
-            snprintf(rec->status_text, sizeof(rec->status_text), "已取消确认，再次点击开始复位");
+            snprintf(rec->status_text, sizeof(rec->status_text), "%s",
+                     ZVP_TR("已取消确认，再次点击开始复位", "Canceled, tap to start reset"));
         }
     }
 }
@@ -108,7 +111,8 @@ zvp_recovery_phase_t zvp_recovery_trigger(zvp_recovery_ctx_t *rec,
     if (rec->phase != ZVP_REC_ARMED) {
         rec->phase = ZVP_REC_ARMED;
         rec->armed_at_ms = now_ms;
-        snprintf(rec->status_text, sizeof(rec->status_text), "再次点击确认全量复位 (3秒内)");
+        snprintf(rec->status_text, sizeof(rec->status_text), "%s",
+                 ZVP_TR("再次点击确认全量复位 (3秒内)", "Tap again to confirm (3s)"));
         return rec->phase;
     }
 
@@ -131,13 +135,16 @@ zvp_recovery_phase_t zvp_recovery_trigger(zvp_recovery_ctx_t *rec,
 
     if (rc_mem == 0 && rc_bk == 0 && rc_extra == 0) {
         wifi->state = ZVP_PATCH_IDLE;
-        snprintf(wifi->last_msg, sizeof(wifi->last_msg), "待机 (已恢复原厂 2.4GHz)");
+        snprintf(wifi->last_msg, sizeof(wifi->last_msg), "%s",
+                 ZVP_TR("待机 (已恢复原厂 2.4GHz)", "Standby (Stock 2.4GHz)"));
         rec->phase = ZVP_REC_DONE;
-        snprintf(rec->status_text, sizeof(rec->status_text), "已全量回退所有修改与配置");
+        snprintf(rec->status_text, sizeof(rec->status_text), "%s",
+                 ZVP_TR("已全量回退所有修改与配置", "All mods & cfg restored"));
     } else {
         wifi->state = ZVP_PATCH_ERROR;
         rec->phase = ZVP_REC_FAILED;
-        snprintf(rec->status_text, sizeof(rec->status_text), "复位部分失败，建议重启相机");
+        snprintf(rec->status_text, sizeof(rec->status_text), "%s",
+                 ZVP_TR("复位部分失败，建议重启相机", "Partial reset failed, reboot"));
     }
 
     return rec->phase;

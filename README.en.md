@@ -63,7 +63,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 >
 > **Read Before Acting**: If you are helping a user build, verify, or install this plugin onto their ZV-E10, **read `SKILL.md` in full first** and strictly follow its guardrails (never run concurrent USB / `camtool` processes, always validate newly built binaries with `verify_elf_abi.py`, and always run `--check` before `--stage-tmp` and `--enable-preload`).
 >
-> **Tip for End Users**: Not comfortable with command-line tools? Just connect your camera over USB and ask your AI coding assistant (Antigravity, Claude Code, Cursor, etc.) to follow `.agents/skills/zve10-plugin-install/SKILL.md` to guide and automate the setup for you.
+> **Tip for End Users**: Not comfortable with command-line tools? Just connect your camera over USB and ask your AI coding assistant (Antigravity, Claude Code, Cursor, etc.) to follow `.agents/skills/zve10-plugin-install/SKILL.md` — it will **automatically pick the English (`--lang en`) or Chinese build based on your language** and guide you through the entire setup.
 
 ---
 
@@ -149,7 +149,9 @@ Safety and reversibility come first. You can return to 100% stock camera behavio
 <summary><b>Click to expand: Build instructions, tests, USB staging commands & repository structure</b></summary>
 
 ### 1. Prerequisites
-- **Direct Camera Loading (No Compiler Needed)**: Install [`uv`](https://docs.astral.sh/uv/) and clone with `--recursive` (or run `git submodule update --init third_party/camtool third_party/pmca`) to fetch the bundled USB debugger and auth layer, then push the prebuilt [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so) directly.
+- **Direct Camera Loading (No Compiler Needed)**: Install [`uv`](https://docs.astral.sh/uv/) and clone with `--recursive` (or run `git submodule update --init third_party/camtool third_party/pmca`) to fetch the bundled USB debugger and auth layer, then push either prebuilt binary:
+  - **English Lightweight Build**: [`prebuilt/libzve10plugin-en.so`](prebuilt/libzve10plugin-en.so) (strips CJK glyph bitmaps, ~410 KB)
+  - **Simplified Chinese Build (Default)**: [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so)
 - **Building from Source (Optional)**:
   - Host tests: Linux / WSL2 (`cmake`, `gcc`)
   - ARM cross-build: `arm-linux-gnueabi-gcc` / `arm-linux-gnueabi-g++`
@@ -165,20 +167,25 @@ cmake -S . -B build-host -DZVP_BUILD_HOST_TESTS=ON
 cmake --build build-host -j
 ctest --test-dir build-host --output-on-failure
 
-# 3. Cross-compile for ZV-E10 (ARMv7 soft-float)
+# 3. Cross-compile for ZV-E10 (ARMv7 soft-float: add -DZVP_LANG_EN=ON for English UI)
+cmake -S . -B build-arm-en -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake -DZVP_LANG_EN=ON
+cmake --build build-arm-en -j
+
+# Or Chinese build:
 cmake -S . -B build-arm -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake
 cmake --build build-arm -j
 ```
 ```powershell
-# Verify ELF & glibc 2.11.2 ABI compatibility (prebuilt or build-arm)
+# Verify ELF & glibc 2.11.2 ABI compatibility (English or Chinese build)
+uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin-en.so
 uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin.so
 
-# Regenerate subset fonts if UI strings were edited
+# Regenerate ZH & EN subset fonts if UI strings were edited
 uv run --with pillow python tools/gen_zh_font.py
 ```
 
 ### 3. Load onto Camera via USB
-By default, the helper script prefers `build-arm/libzve10plugin.so` if present, otherwise uses [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so), and invokes the bundled submodule `third_party/camtool/cam.py` (overridable via `--cam-py` / `ZVP_CAM_PY`).
+The helper script supports `--lang en` (English UI) and `--lang zh` (Chinese default), preferring matching local `build-arm*` outputs and falling back to [`prebuilt/libzve10plugin-en.so`](prebuilt/libzve10plugin-en.so) or [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so), using `third_party/camtool/cam.py` (overridable via `--cam-py` / `ZVP_CAM_PY`).
 
 1. **Install Windows USB Driver (First Time)**: Download [`zadig-2.9.exe`](https://github.com/pbatard/libwdi/releases/download/v1.5.1/zadig-2.9.exe), turn on your camera with USB Connection set to **Mass Storage**, connect it to the PC, enable `Options -> List All Devices` in Zadig, and install **`libusbK`** for both **`054C:0D95`** and Service Mode **`054C:0336`**.
 2. **Keep Cable Connected**: If the camera screen displays **"Check the connected device"** (**「请检查所连接的设备」**), this is **normal — do NOT unplug the USB cable**. Proceed with the commands below:
@@ -190,8 +197,8 @@ uv run python tools/probe_zve10_runtime.py --check
 # 2. Check current preload, warm.mode, and boot guard counters (read-only)
 uv run python tools/probe_zve10_runtime.py --preload-status
 
-# 3. Push plugin to camera /tmp (via Jiritsu staging + ABI verification)
-uv run python tools/probe_zve10_runtime.py --stage-tmp
+# 3. Push English plugin to camera /tmp (or omit/--lang zh for Chinese UI)
+uv run python tools/probe_zve10_runtime.py --lang en --stage-tmp
 
 # 4. Enable preload (takes effect after reboot)
 uv run python tools/probe_zve10_runtime.py --enable-preload
@@ -223,7 +230,7 @@ ZVE10-Plugin/
 ├── docs/assets/          # Static image assets
 ├── include/              # Core headers
 ├── liro/                 # 2K in-memory cRAW hook assembly & linker script
-├── prebuilt/             # Prebuilt camera shared library (libzve10plugin.so)
+├── prebuilt/             # Prebuilt camera libraries (libzve10plugin.so / libzve10plugin-en.so)
 ├── src/                    # Plugin sources & generated UI fonts
 ├── tests/                  # Host unit tests
 ├── third_party/

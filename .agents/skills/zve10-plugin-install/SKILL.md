@@ -47,16 +47,25 @@ description: >-
 
 ## 3. 标准安装流程（按顺序执行）
 
-### Step 1：确认预编译产物（或按需重新编译）
+### Step 1：根据语言选择预编译产物（或按需重新编译）
 
-1. **优先使用仓库内置预编译产物**（推荐，普通用户无需安装交叉编译工具链）：
-   检查 `prebuilt/libzve10plugin.so` 或 `build-arm/libzve10plugin.so` 是否存在，并先执行 ABI 校验：
+1. **自动确定界面语言（AI Agent 必选）**：
+   - 本仓库预置两个版本：
+     - **简体中文版（默认）**：`prebuilt/libzve10plugin.so`（含完整中文/ASCII 字库，约 960 KB）
+     - **英文轻量版**：`prebuilt/libzve10plugin-en.so`（仅保留 ASCII 与必备摄影符号/图标，约 410 KB）
+   - **选包规则**：根据当前用户对话语言自动决定（中文对话默认用 `--lang zh` / `prebuilt/libzve10plugin.so`；英文或其他非中文用户默认用 `--lang en` / `prebuilt/libzve10plugin-en.so`；若用户明确指定语言或不确定，按用户要求切换）。
+
+2. **优先使用仓库内置预编译产物**（推荐，普通用户无需安装交叉编译工具链）：
+   对选定版本执行 ABI 校验：
    ```powershell
+   # 中文版：
    uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin.so
+   # 英文版：
+   uv run --with pyelftools python tools/verify_elf_abi.py prebuilt/libzve10plugin-en.so
    ```
-   > 若通过校验且未修改 C 源码，可直接跳至 **Step 2**（`tools/probe_zve10_runtime.py --stage-tmp` 会自动优先选用 `build-arm/libzve10plugin.so`，不存在时自动回退使用 `prebuilt/libzve10plugin.so`）。
+   > 若通过校验且未修改 C 源码，可直接跳至 **Step 2**（`tools/probe_zve10_runtime.py --lang zh|en --stage-tmp` 会按语言自动优先选用本地 `build-arm*` 产物，不存在时自动回退对应的 `prebuilt/libzve10plugin*.so`）。
 
-2. **如用户修改了源码或需从零编译**：
+3. **如用户修改了源码或需从零编译**：
    先确认已拉取 LVGL 子模块，再在 Linux / WSL2 中运行主机单测与 ARM 交叉编译：
    ```bash
    git submodule update --init --recursive
@@ -65,12 +74,19 @@ description: >-
    cmake --build build-host -j
    ctest --test-dir build-host --output-on-failure
 
+   # 中文版 (默认 -DZVP_LANG_EN=OFF):
    cmake -S . -B build-arm -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake
    cmake --build build-arm -j
+
+   # 英文版 (-DZVP_LANG_EN=ON):
+   cmake -S . -B build-arm-en -DCMAKE_TOOLCHAIN_FILE=cmake/zve10_arm_soft.cmake -DZVP_LANG_EN=ON
+   cmake --build build-arm-en -j
    ```
-   然后执行校验：
+   然后对对应构建产物执行校验：
    ```powershell
    uv run --with pyelftools python tools/verify_elf_abi.py build-arm/libzve10plugin.so
+   # 或英文版：
+   uv run --with pyelftools python tools/verify_elf_abi.py build-arm-en/libzve10plugin.so
    ```
 
 > 仅在看到 `[通过] libzve10plugin.so ELF/ABI/GLIBC 约束全部校验通过！` 后方可继续下一步。
@@ -91,13 +107,16 @@ uv run python tools/probe_zve10_runtime.py --cam-py <path-to-cam.py> --check
 - `preload=` 当前状态（初次为 `NONE` 或已配置值）；
 - `verify firmware bytes on disk` 与期望字节一致（`90 b5 95 b0` 与 `20`）。
 
-### Step 3：推送插件至相机临时区
+### Step 3：按选定语言推送插件至相机临时区
 
 ```powershell
-uv run python tools/probe_zve10_runtime.py --stage-tmp
+# 中文版（默认）：
+uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
+# 英文版：
+uv run python tools/probe_zve10_runtime.py --lang en --stage-tmp
 ```
 
-确认输出末尾显示 `/tmp/libzve10plugin.so` 权限为 `-rwxr-xr-x` 且大小约 900KB 左右。
+确认输出末尾显示 `/tmp/libzve10plugin.so` 权限为 `-rwxr-xr-x`（中文版约 960KB，英文版约 410KB）。
 
 ### Step 4：启用 `preload` 注入引导
 

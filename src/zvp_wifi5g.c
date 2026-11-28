@@ -1,5 +1,6 @@
 #include "zvp_core.h"
 #include "zvp_abi.h"
+#include "zvp_i18n.h"
 #include <string.h>
 #include <stdio.h>
 
@@ -34,7 +35,7 @@ void zvp_wifi5g_init(zvp_wifi5g_ctx_t *ctx, const zvp_wifi5g_platform_ops_t *ops
     if (ops) {
         ctx->ops = *ops;
     }
-    set_msg(ctx, "待机 (原厂 2.4GHz)");
+    set_msg(ctx, ZVP_TR("待机 (原厂 2.4GHz)", "Standby (Stock 2.4GHz)"));
 }
 
 const uint8_t *zvp_wifi5g_get_channels(size_t *out_count)
@@ -116,7 +117,7 @@ static int apply_caution_patch(zvp_wifi5g_ctx_t *ctx)
     uintptr_t target = base + ZVP_OFF_CAUTION_WIFI_CASE;
     uint8_t cur = 0;
     if (ctx->ops.read_mem(target, &cur, 1) != 0) {
-        set_msg(ctx, "读取 CautionConfig 失败");
+        set_msg(ctx, ZVP_TR("读取 CautionConfig 失败", "Read CautionConfig failed"));
         return -1;
     }
     if (cur == ZVP_PATCH_CAUTION_BYTE) {
@@ -125,13 +126,13 @@ static int apply_caution_patch(zvp_wifi5g_ctx_t *ctx)
         return 0;
     }
     if (cur != ZVP_ORIG_CAUTION_BYTE) {
-        set_msg(ctx, "CautionConfig 字节校验不匹配");
+        set_msg(ctx, ZVP_TR("CautionConfig 字节校验不匹配", "CautionConfig mismatch"));
         return -1;
     }
     ctx->orig_caution = cur;
     uint8_t patched = ZVP_PATCH_CAUTION_BYTE;
     if (ctx->ops.write_mem(target, &patched, 1) != 0) {
-        set_msg(ctx, "写入 CautionConfig 失败");
+        set_msg(ctx, ZVP_TR("写入 CautionConfig 失败", "Write CautionConfig failed"));
         return -1;
     }
     ctx->caution_patched = true;
@@ -153,7 +154,7 @@ static int apply_netsvc_patch(zvp_wifi5g_ctx_t *ctx)
     uintptr_t target = base + ZVP_OFF_NETSVC_ISVALID_5GHZ;
     uint8_t cur[4] = { 0 };
     if (ctx->ops.read_mem(target, cur, sizeof(cur)) != 0) {
-        set_msg(ctx, "读取 libNetService 失败");
+        set_msg(ctx, ZVP_TR("读取 libNetService 失败", "Read libNetService failed"));
         return -1;
     }
     if (memcmp(cur, ZVP_PATCH_ISVALID_5GHZ, 4) == 0) {
@@ -162,12 +163,12 @@ static int apply_netsvc_patch(zvp_wifi5g_ctx_t *ctx)
         return 0;
     }
     if (memcmp(cur, ZVP_ORIG_ISVALID_5GHZ, 4) != 0) {
-        set_msg(ctx, "isValidWifi5GHz 原机器码不匹配");
+        set_msg(ctx, ZVP_TR("isValidWifi5GHz 原机器码不匹配", "isValidWifi5GHz mismatch"));
         return -1;
     }
     memcpy(ctx->orig_netsvc, cur, 4);
     if (ctx->ops.write_mem(target, ZVP_PATCH_ISVALID_5GHZ, 4) != 0) {
-        set_msg(ctx, "写入 isValidWifi5GHz 补丁失败");
+        set_msg(ctx, ZVP_TR("写入 isValidWifi5GHz 补丁失败", "Patch isValidWifi5GHz failed"));
         return -1;
     }
     ctx->net_patched = true;
@@ -227,26 +228,27 @@ static void refresh_active_state(zvp_wifi5g_ctx_t *ctx)
                                     ZVP_WIFI_NVRAM_CN_STA,
                                     0x01u) != 0) {
         ctx->state = ZVP_PATCH_ERROR;
-        set_msg(ctx, "写入 NVRAM 地区 Backup 失败");
+        set_msg(ctx, ZVP_TR("写入 NVRAM 地区 Backup 失败", "Write NVRAM Backup failed"));
         return;
     }
 
     if (write_wifi_backup_pair(ctx, ZVP_WIFI_BAND_5G, ctx->selected_channel) != 0) {
         ctx->state = ZVP_PATCH_ERROR;
-        set_msg(ctx, "写入 Wi-Fi 频段 Backup 失败");
+        set_msg(ctx, ZVP_TR("写入 Wi-Fi 频段 Backup 失败", "Write Wi-Fi band failed"));
         return;
     }
 
     if (rc_net == 1) {
         ctx->state = ZVP_PATCH_WAIT_NETSVC;
-        set_msg(ctx, "已开启 · 等待网络服务加载");
+        set_msg(ctx, ZVP_TR("已开启 · 等待网络服务加载", "ON · Waiting NetService"));
     } else {
         ctx->state = ZVP_PATCH_ACTIVE;
         if (ctx->selected_channel == ZVP_WIFI_CH_AUTO) {
-            set_msg(ctx, "5GHz 已开启 · XR76/143 · Auto");
+            set_msg(ctx, ZVP_TR("5GHz 已开启 · XR76/143 · Auto", "5GHz ON · XR76/143 · Auto"));
         } else {
             snprintf(ctx->last_msg, sizeof(ctx->last_msg),
-                     "5GHz 已开启 · XR76/143 · %u", (unsigned)ctx->selected_channel);
+                     ZVP_TR("5GHz 已开启 · XR76/143 · %u", "5GHz ON · XR76/143 · %u"),
+                     (unsigned)ctx->selected_channel);
         }
     }
 }
@@ -271,11 +273,11 @@ int zvp_wifi5g_set_enabled(zvp_wifi5g_ctx_t *ctx, bool enable)
                                         ctx->orig_nvram_sta,
                                         ctx->orig_band_menu) != 0) {
             ctx->state = ZVP_PATCH_ERROR;
-            set_msg(ctx, "切换回 2.4GHz 失败");
+            set_msg(ctx, ZVP_TR("切换回 2.4GHz 失败", "Switch to 2.4GHz failed"));
             return -1;
         }
         ctx->state = ZVP_PATCH_IDLE;
-        set_msg(ctx, "已切换回 2.4GHz 默认频段");
+        set_msg(ctx, ZVP_TR("已切换回 2.4GHz 默认频段", "Restored 2.4GHz default"));
         return 0;
     }
 

@@ -35,8 +35,13 @@ def pick_font_path() -> str:
     raise FileNotFoundError("未找到 Windows 中文字体文件 (msyh / simhei / simsun)")
 
 
-def collect_codepoints(root: str) -> list[int]:
+def collect_codepoints(root: str, en_only: bool = False) -> list[int]:
     cps = set(range(0x20, 0x7F))
+    for cp in (0x00B0, 0x00B7, 0x00D7, 0x2014, 0x2192, 0x2265):
+        cps.add(cp)
+    if en_only:
+        return sorted(cps)
+
     for ch in EXTRA_FALLBACK_TEXT:
         if ord(ch) >= 0x20:
             cps.add(ord(ch))
@@ -366,12 +371,19 @@ def append_lut_icons_c(out_path: str) -> None:
 def main() -> None:
     fp = pick_font_path()
     root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-    cps = collect_codepoints(root)
+    cps = collect_codepoints(root, en_only=False)
     render_font_c(fp, 24, "zvp_font_zh24", os.path.join(root, "src", "zvp_font_zh24.c"), cps)
     render_font_c(fp, 20, "zvp_font_zh20", os.path.join(root, "src", "zvp_font_zh20.c"), cps)
     zh18_path = os.path.join(root, "src", "zvp_font_zh18.c")
     render_font_c(fp, 18, "zvp_font_zh18", zh18_path, cps)
     append_lut_icons_c(zh18_path)
+
+    en_cps = collect_codepoints(root, en_only=True)
+    render_font_c(fp, 24, "zvp_font_zh24", os.path.join(root, "src", "zvp_font_en24.c"), en_cps)
+    render_font_c(fp, 20, "zvp_font_zh20", os.path.join(root, "src", "zvp_font_en20.c"), en_cps)
+    en18_path = os.path.join(root, "src", "zvp_font_en18.c")
+    render_font_c(fp, 18, "zvp_font_zh18", en18_path, en_cps)
+    append_lut_icons_c(en18_path)
 
 
 if __name__ == "__main__":

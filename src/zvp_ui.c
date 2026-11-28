@@ -1,4 +1,5 @@
 #include "zvp_runtime.h"
+#include "zvp_i18n.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -1137,10 +1138,10 @@ static void build_wifi5g_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(sw_txt_box, 4, 0);
     lv_obj_clear_flag(sw_txt_box, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(sw_txt_box, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(sw_txt_box, "解锁 5GHz 频段", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_wifi_status = make_label(sw_txt_box, "待机 (原厂 2.4GHz)", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(sw_txt_box, ZVP_TR("解锁 5GHz 频段", "Unlock 5GHz Band"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_wifi_status = make_label(sw_txt_box, ZVP_TR("待机 (原厂 2.4GHz)", "Standby (Stock 2.4GHz)"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_wifi5g = make_state_badge(ui->btn_wifi_card, 114, 54, "已关闭", &ui->lbl_wifi5g_badge);
+    ui->badge_wifi5g = make_state_badge(ui->btn_wifi_card, 114, 54, ZVP_TR("已关闭", "OFF"), &ui->lbl_wifi5g_badge);
     lv_obj_add_flag(ui->badge_wifi5g, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_wifi5g, on_wifi_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1149,7 +1150,7 @@ static void build_wifi5g_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(ch_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ch_card, 12, 0);
 
-    make_label(ch_card, "频段与信道", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    make_label(ch_card, ZVP_TR("频段与信道", "Band & Channel"), &zvp_font_zh24, ZVP_COLOR_WHITE);
 
     ui->ch_grid = lv_obj_create(ch_card);
     lv_obj_remove_style_all(ui->ch_grid);
@@ -1192,9 +1193,9 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(ui->btn_c1_mode, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ui->btn_c1_mode, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(ui->btn_c1_mode, on_c1_mode_focus_clicked, LV_EVENT_CLICKED, NULL);
-    make_label(ui->btn_c1_mode, "C1 按键唤醒", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    make_label(ui->btn_c1_mode, ZVP_TR("C1 按键唤醒", "C1 Hotkey"), &zvp_font_zh24, ZVP_COLOR_WHITE);
 
-    ui->badge_c1_mode = make_state_badge(ui->btn_c1_mode, 162, 48, "短按独占", &ui->lbl_c1_mode);
+    ui->badge_c1_mode = make_state_badge(ui->btn_c1_mode, 162, 48, ZVP_TR("短按独占", "Short"), &ui->lbl_c1_mode);
     lv_obj_add_flag(ui->badge_c1_mode, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_c1_mode, on_c1_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1211,10 +1212,10 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(flip_txt, 2, 0);
     lv_obj_clear_flag(flip_txt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(flip_txt, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(flip_txt, "屏幕翻转自适应", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_flip_state = make_label(flip_txt, "自动跟随 · 正向", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(flip_txt, ZVP_TR("屏幕翻转自适应", "Auto Screen Flip"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_flip_state = make_label(flip_txt, ZVP_TR("自动跟随 · 正向", "Auto · Normal"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_auto_flip = make_state_badge(ui->btn_flip_card, 114, 48, "已开启", &ui->lbl_auto_flip_badge);
+    ui->badge_auto_flip = make_state_badge(ui->btn_flip_card, 114, 48, ZVP_TR("已开启", "ON"), &ui->lbl_auto_flip_badge);
     lv_obj_add_flag(ui->badge_auto_flip, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_auto_flip, on_flip_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1231,10 +1232,10 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(mtf_txt, 2, 0);
     lv_obj_clear_flag(mtf_txt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(mtf_txt, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(mtf_txt, "原厂菜单/Fn触控", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_native_touch_state = make_label(mtf_txt, "主菜单·弹窗·Fn 全触控", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(mtf_txt, ZVP_TR("原厂菜单/Fn触控", "Menu/Fn Touch"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_native_touch_state = make_label(mtf_txt, ZVP_TR("主菜单·弹窗·Fn 全触控", "Menu · Popups · Fn Touch"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_native_touch = make_state_badge(ui->btn_native_touch, 114, 48, "已开启", &ui->lbl_native_touch_badge);
+    ui->badge_native_touch = make_state_badge(ui->btn_native_touch, 114, 48, ZVP_TR("已开启", "ON"), &ui->lbl_native_touch_badge);
     lv_obj_add_flag(ui->badge_native_touch, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_native_touch, on_native_touch_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1247,14 +1248,14 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_size(ui->btn_recovery, 400, 62);
     style_mono_btn(ui->btn_recovery);
     lv_obj_add_event_cb(ui->btn_recovery, on_recovery_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *rec_btn_lbl = make_label(ui->btn_recovery, "安全复位 (全量恢复默认)", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    lv_obj_t *rec_btn_lbl = make_label(ui->btn_recovery, ZVP_TR("安全复位 (全量恢复默认)", "Safe Reset (Restore Defaults)"), &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_center(rec_btn_lbl);
 
-    ui->lbl_recovery = make_label(rec_card, "就绪", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    ui->lbl_recovery = make_label(rec_card, ZVP_TR("就绪", "Ready"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
     /* 5. 卡控熔断门禁简况与开源声明 */
-    ui->lbl_gate_info = make_label(page, "卡控: 已插卡激活 · B:/ZVP_OFF 可禁用", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-    make_label(page, "免费开源 · 严禁倒卖", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    ui->lbl_gate_info = make_label(page, ZVP_TR("卡控: 已插卡激活 · B:/ZVP_OFF 可禁用", "SD Gate: Active · B:/ZVP_OFF disables"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(page, ZVP_TR("免费开源 · 严禁倒卖", "Free & Open Source · Not for Resale"), &zvp_font_zh18, ZVP_COLOR_WHITE);
 }
 
 static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
@@ -1275,10 +1276,10 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(sh_txt, 4, 0);
     lv_obj_clear_flag(sh_txt, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(sh_txt, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(sh_txt, "自定义快门音", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_shutter_status = make_label(sh_txt, "已关闭", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(sh_txt, ZVP_TR("自定义快门音", "Shutter Sound"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_shutter_status = make_label(sh_txt, ZVP_TR("已关闭", "OFF"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_shutter_enable = make_state_badge(ui->btn_shutter_enable, 114, 52, "已关闭", &ui->lbl_shutter_badge);
+    ui->badge_shutter_enable = make_state_badge(ui->btn_shutter_enable, 114, 52, ZVP_TR("已关闭", "OFF"), &ui->lbl_shutter_badge);
     lv_obj_add_flag(ui->badge_shutter_enable, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_shutter_enable, on_shutter_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1287,9 +1288,9 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(ui->btn_mini_enable, LV_FLEX_FLOW_ROW);
     lv_obj_set_flex_align(ui->btn_mini_enable, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_add_event_cb(ui->btn_mini_enable, on_mini_focus_clicked, LV_EVENT_CLICKED, NULL);
-    make_label(ui->btn_mini_enable, "拍摄界面小悬浮窗", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    make_label(ui->btn_mini_enable, ZVP_TR("拍摄界面小悬浮窗", "Live View Mini Bar"), &zvp_font_zh24, ZVP_COLOR_WHITE);
 
-    ui->badge_mini_enable = make_state_badge(ui->btn_mini_enable, 114, 50, "已关闭", &ui->lbl_mini_badge);
+    ui->badge_mini_enable = make_state_badge(ui->btn_mini_enable, 114, 50, ZVP_TR("已关闭", "OFF"), &ui->lbl_mini_badge);
     lv_obj_add_flag(ui->badge_mini_enable, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_mini_enable, on_mini_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1298,8 +1299,11 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(ui->btn_sound_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(ui->btn_sound_card, 8, 0);
 
-    make_label(ui->btn_sound_card, "快门音频选择", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_sound_src = make_label(ui->btn_sound_card, "内置预设 · SD卡目录: PRIVATE/M4ROOT/GENERAL/SOUNDS", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(ui->btn_sound_card, ZVP_TR("快门音频选择", "Select Sound"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_sound_src = make_label(ui->btn_sound_card,
+                                   ZVP_TR("内置预设 · SD卡目录: PRIVATE/M4ROOT/GENERAL/SOUNDS",
+                                          "Built-in · SD: PRIVATE/M4ROOT/GENERAL/SOUNDS"),
+                                   &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
     lv_obj_t *sel_row = lv_obj_create(ui->btn_sound_card);
     lv_obj_remove_style_all(sel_row);
@@ -1316,7 +1320,7 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_t *lbl_prev = make_label(ui->btn_sound_prev, "<", &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_center(lbl_prev);
 
-    ui->lbl_sound_name = make_label(sel_row, "内置: 清脆快门", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_sound_name = make_label(sel_row, ZVP_TR("内置: 清脆快门", "Built-in: Crisp"), &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_set_width(ui->lbl_sound_name, 260);
     lv_label_set_long_mode(ui->lbl_sound_name, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui->lbl_sound_name, LV_TEXT_ALIGN_CENTER, 0);
@@ -1334,8 +1338,8 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_align(ui->btn_sound_test, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_START, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(ui->btn_sound_test, 4, 0);
     lv_obj_add_event_cb(ui->btn_sound_test, on_sound_test_clicked, LV_EVENT_CLICKED, NULL);
-    make_label(ui->btn_sound_test, "试听当前快门音", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_sound_test = make_label(ui->btn_sound_test, "点击或按 OK 立即播放", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(ui->btn_sound_test, ZVP_TR("试听当前快门音", "Preview Sound"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_sound_test = make_label(ui->btn_sound_test, ZVP_TR("点击或按 OK 立即播放", "Tap or press OK to play"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 }
 
 static void build_mini_widget(zvp_ui_t *ui, lv_obj_t *parent)
@@ -1370,7 +1374,7 @@ static void build_mini_widget(zvp_ui_t *ui, lv_obj_t *parent)
     style_mono_btn(ui->btn_mini_play);
     lv_obj_set_style_pad_hor(ui->btn_mini_play, 4, 0);
     lv_obj_add_event_cb(ui->btn_mini_play, on_sound_test_clicked, LV_EVENT_CLICKED, NULL);
-    ui->lbl_mini_play = make_label(ui->btn_mini_play, "播放", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    ui->lbl_mini_play = make_label(ui->btn_mini_play, ZVP_TR("播放", "Play"), &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_set_width(ui->lbl_mini_play, 144);
     lv_label_set_long_mode(ui->lbl_mini_play, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui->lbl_mini_play, LV_TEXT_ALIGN_CENTER, 0);
@@ -1470,10 +1474,10 @@ static void build_aspect_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(txt_box, 3, 0);
     lv_obj_clear_flag(txt_box, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(txt_box, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(txt_box, "纵横比取景遮罩", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_aspect_status = make_label(txt_box, "已关闭 · 仅实时取景参考", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(txt_box, ZVP_TR("纵横比取景遮罩", "Aspect Frame Mask"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_aspect_status = make_label(txt_box, ZVP_TR("已关闭 · 仅实时取景参考", "OFF · Live View guide only"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_aspect_enable = make_state_badge(ui->btn_aspect_enable, 114, 52, "已关闭", &ui->lbl_aspect_badge);
+    ui->badge_aspect_enable = make_state_badge(ui->btn_aspect_enable, 114, 52, ZVP_TR("已关闭", "OFF"), &ui->lbl_aspect_badge);
     lv_obj_add_flag(ui->badge_aspect_enable, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_aspect_enable, on_aspect_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1512,13 +1516,13 @@ static void build_aspect_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_clear_flag(opt_row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(opt_row, LV_OBJ_FLAG_SCROLLABLE);
 
-    ui->btn_aspect_style = make_aspect_opt_btn(opt_row, "遮罩浓度", "45%压暗", &ui->lbl_aspect_style);
+    ui->btn_aspect_style = make_aspect_opt_btn(opt_row, ZVP_TR("遮罩浓度", "Mask Dim"), ZVP_TR("45%压暗", "45% Dim"), &ui->lbl_aspect_style);
     lv_obj_add_event_cb(ui->btn_aspect_style, on_aspect_style_clicked, LV_EVENT_CLICKED, NULL);
 
-    ui->btn_aspect_guide = make_aspect_opt_btn(opt_row, "参考辅助线", "构图框线", &ui->lbl_aspect_guide);
+    ui->btn_aspect_guide = make_aspect_opt_btn(opt_row, ZVP_TR("参考辅助线", "Guides"), ZVP_TR("构图框线", "Frame"), &ui->lbl_aspect_guide);
     lv_obj_add_event_cb(ui->btn_aspect_guide, on_aspect_guide_clicked, LV_EVENT_CLICKED, NULL);
 
-    ui->btn_aspect_par = make_aspect_opt_btn(opt_row, "取景基准", "自动跟画面", &ui->lbl_aspect_par);
+    ui->btn_aspect_par = make_aspect_opt_btn(opt_row, ZVP_TR("取景基准", "View Area"), ZVP_TR("自动跟画面", "Auto Frame"), &ui->lbl_aspect_par);
     lv_obj_add_event_cb(ui->btn_aspect_par, on_aspect_par_clicked, LV_EVENT_CLICKED, NULL);
 }
 
@@ -1558,10 +1562,10 @@ static void build_craw_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_row(txt_box, 4, 0);
     lv_obj_clear_flag(txt_box, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(txt_box, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(txt_box, "2K cRAW 纯内存", &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_craw_mode_desc = make_label(txt_box, "未挂载 · 原厂流程", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(txt_box, ZVP_TR("2K cRAW 纯内存", "2K cRAW In-Memory"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_craw_mode_desc = make_label(txt_box, ZVP_TR("未挂载 · 原厂流程", "Unmounted · Stock Flow"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
 
-    ui->badge_craw_mode = make_state_badge(ui->btn_craw_mode, 114, 52, "旁路", &ui->lbl_craw_mode_badge);
+    ui->badge_craw_mode = make_state_badge(ui->btn_craw_mode, 114, 52, ZVP_TR("旁路", "Bypass"), &ui->lbl_craw_mode_badge);
     lv_obj_add_flag(ui->badge_craw_mode, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_craw_mode, on_craw_mode_badge_clicked, LV_EVENT_CLICKED, NULL);
 
@@ -1576,13 +1580,13 @@ static void build_craw_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_clear_flag(act_row, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(act_row, LV_OBJ_FLAG_SCROLLABLE);
 
-    ui->btn_craw_pool = make_craw_action_btn(act_row, "DMM 缓冲", "未分配", &ui->lbl_craw_pool);
+    ui->btn_craw_pool = make_craw_action_btn(act_row, ZVP_TR("DMM 缓冲", "DMM Pool"), ZVP_TR("未分配", "Unalloc"), &ui->lbl_craw_pool);
     lv_obj_add_event_cb(ui->btn_craw_pool, on_craw_pool_clicked, LV_EVENT_CLICKED, NULL);
 
-    ui->btn_craw_snap = make_craw_action_btn(act_row, "写卡快照", "8MiB直写", &ui->lbl_craw_snap);
+    ui->btn_craw_snap = make_craw_action_btn(act_row, ZVP_TR("写卡快照", "Snapshot"), ZVP_TR("8MiB直写", "8MiB Direct"), &ui->lbl_craw_snap);
     lv_obj_add_event_cb(ui->btn_craw_snap, on_craw_snap_clicked, LV_EVENT_CLICKED, NULL);
 
-    ui->btn_craw_uninstall = make_craw_action_btn(act_row, "安全卸载", "恢复原厂", &ui->lbl_craw_uninstall);
+    ui->btn_craw_uninstall = make_craw_action_btn(act_row, ZVP_TR("安全卸载", "Uninstall"), ZVP_TR("恢复原厂", "Restore"), &ui->lbl_craw_uninstall);
     lv_obj_add_event_cb(ui->btn_craw_uninstall, on_craw_uninstall_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 3. 实时遥测与物理地址监测卡片 (430x216) */
@@ -1590,7 +1594,7 @@ static void build_craw_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_flow(tel_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(tel_card, 10, 0);
 
-    make_label(tel_card, "LIRO 遥测与帧槽", &zvp_font_zh24, ZVP_COLOR_WHITE);
+    make_label(tel_card, ZVP_TR("LIRO 遥测与帧槽", "LIRO Telemetry & Slots"), &zvp_font_zh24, ZVP_COLOR_WHITE);
     ui->lbl_craw_telem_1 = make_label(tel_card, "Rdc:0 Seq:0 Aif:0 ISR:0", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_label_set_long_mode(ui->lbl_craw_telem_1, LV_LABEL_LONG_WRAP);
     lv_obj_set_width(ui->lbl_craw_telem_1, 400);
@@ -1667,7 +1671,7 @@ static void build_lut_top_layer(zvp_ui_t *ui, lv_obj_t *parent)
     lv_obj_t *lbl_off = make_label(ui->btn_lut_off, "\xee\x80\x88", &zvp_font_lut_top_icons, ZVP_COLOR_WHITE);
     lv_obj_center(lbl_off);
 
-    static const char *const k_cat_names[ZVP_LUT_CAT_COUNT] = { "索尼", "富士", "理光" };
+    static const char *const k_cat_names[ZVP_LUT_CAT_COUNT] = { ZVP_TR("索尼", "Sony"), ZVP_TR("富士", "Fuji"), ZVP_TR("理光", "Ricoh") };
     for (uint32_t c = 0u; c < ZVP_LUT_CAT_COUNT; c++) {
         lv_obj_t *cbtn = lv_button_create(ui->lut_top_layer);
         lv_obj_set_size(cbtn, 54, 34);
@@ -1745,7 +1749,7 @@ static void build_lut_fine_layer(zvp_ui_t *ui, lv_obj_t *parent)
     lv_obj_set_style_pad_row(ui->btn_lut_fine_reset, -3, 0);
     lv_obj_add_event_cb(ui->btn_lut_fine_reset, on_lut_fine_reset_clicked, LV_EVENT_CLICKED, NULL);
     make_label(ui->btn_lut_fine_reset, "\xee\x80\x87", &zvp_font_lut_icons, ZVP_COLOR_WHITE);
-    lv_obj_t *lbl_rst = make_label(ui->btn_lut_fine_reset, "重置", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_t *lbl_rst = make_label(ui->btn_lut_fine_reset, ZVP_TR("重置", "Rst"), &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_label_set_long_mode(lbl_rst, LV_LABEL_LONG_CLIP);
 
     lv_obj_add_flag(ui->lut_fine_layer, LV_OBJ_FLAG_HIDDEN);
@@ -1784,16 +1788,16 @@ static void build_color_cal_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_flex_align(ui->btn_cal_enable, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
     lv_obj_set_style_pad_row(ui->btn_cal_enable, 4, 0);
     lv_obj_add_event_cb(ui->btn_cal_enable, on_cal_enable_clicked, LV_EVENT_CLICKED, NULL);
-    make_label(ui->btn_cal_enable, "屏幕校色", &zvp_font_zh20, ZVP_COLOR_WHITE);
-    ui->badge_cal_enable = make_state_badge(ui->btn_cal_enable, 104, 30, "已关闭", &ui->lbl_cal_badge);
+    make_label(ui->btn_cal_enable, ZVP_TR("屏幕校色", "Display Cal"), &zvp_font_zh20, ZVP_COLOR_WHITE);
+    ui->badge_cal_enable = make_state_badge(ui->btn_cal_enable, 104, 30, ZVP_TR("已关闭", "OFF"), &ui->lbl_cal_badge);
     lv_obj_set_style_text_font(ui->lbl_cal_badge, &zvp_font_zh18, 0);
 
     /* 2. 一键对比原色按钮 (122x66) */
-    ui->btn_cal_compare = make_cal_side_btn(page, 66, "对比原色", "切换基准", &ui->lbl_cal_compare);
+    ui->btn_cal_compare = make_cal_side_btn(page, 66, ZVP_TR("对比原色", "Compare"), ZVP_TR("切换基准", "Toggle Orig"), &ui->lbl_cal_compare);
     lv_obj_add_event_cb(ui->btn_cal_compare, on_cal_compare_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 3. 校色预设循环按钮 (122x66) */
-    ui->btn_cal_preset = make_cal_side_btn(page, 66, "校色预设", "自定义", &ui->lbl_cal_preset);
+    ui->btn_cal_preset = make_cal_side_btn(page, 66, ZVP_TR("校色预设", "Preset"), ZVP_TR("自定义", "Custom"), &ui->lbl_cal_preset);
     lv_obj_add_event_cb(ui->btn_cal_preset, on_cal_preset_clicked, LV_EVENT_CLICKED, NULL);
 
     /* 4. 全部参数归零 (122x52) */
@@ -1801,7 +1805,7 @@ static void build_color_cal_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_size(ui->btn_cal_reset, 122, 52);
     style_mono_btn(ui->btn_cal_reset);
     lv_obj_add_event_cb(ui->btn_cal_reset, on_cal_reset_clicked, LV_EVENT_CLICKED, NULL);
-    lv_obj_t *lbl_z = make_label(ui->btn_cal_reset, "全部归零", &zvp_font_zh20, ZVP_COLOR_WHITE);
+    lv_obj_t *lbl_z = make_label(ui->btn_cal_reset, ZVP_TR("全部归零", "Reset All"), &zvp_font_zh20, ZVP_COLOR_WHITE);
     lv_obj_center(lbl_z);
 
     /* 5. 状态摘要卡 (122x170，只读透传运行信息，无遮挡中央取景区) */
@@ -1810,8 +1814,8 @@ static void build_color_cal_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_set_style_pad_ver(st_card, 6, 0);
     lv_obj_set_flex_flow(st_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(st_card, 4, 0);
-    make_label(st_card, "11bit 仅屏显", &zvp_font_zh18, ZVP_COLOR_WHITE);
-    ui->lbl_cal_status = make_label(st_card, "纯RAM无损", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    make_label(st_card, ZVP_TR("11bit 仅屏显", "11bit LCD"), &zvp_font_zh18, ZVP_COLOR_WHITE);
+    ui->lbl_cal_status = make_label(st_card, ZVP_TR("纯RAM无损", "RAM Only"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_set_width(ui->lbl_cal_status, 108);
     lv_label_set_long_mode(ui->lbl_cal_status, LV_LABEL_LONG_WRAP);
 }
@@ -1831,7 +1835,7 @@ static void build_cal_top_layer(zvp_ui_t *ui, lv_obj_t *parent)
     lv_obj_clear_flag(ui->cal_top_layer, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_clear_flag(ui->cal_top_layer, LV_OBJ_FLAG_SCROLLABLE);
 
-    ui->lbl_cal_top_param = make_label(ui->cal_top_layer, "色温: 0", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    ui->lbl_cal_top_param = make_label(ui->cal_top_layer, ZVP_TR("色温: 0", "Temp: 0"), &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_obj_set_width(ui->lbl_cal_top_param, 254);
     lv_label_set_long_mode(ui->lbl_cal_top_param, LV_LABEL_LONG_CLIP);
 
@@ -1869,7 +1873,14 @@ static void build_cal_fine_layer(zvp_ui_t *ui, lv_obj_t *parent)
     lv_obj_clear_flag(ui->cal_fine_layer, LV_OBJ_FLAG_SCROLLABLE);
 
     static const char *const k_cal_short[ZVP_CAL_PARAM_COUNT] = {
-        "色温", "色调", "饱和", "对比", "伽马", "红", "绿", "蓝"
+        ZVP_TR("色温", "Temp"),
+        ZVP_TR("色调", "Tint"),
+        ZVP_TR("饱和", "Sat"),
+        ZVP_TR("对比", "Con"),
+        ZVP_TR("伽马", "Gam"),
+        ZVP_TR("红", "R"),
+        ZVP_TR("绿", "G"),
+        ZVP_TR("蓝", "B")
     };
     for (uint32_t i = 0u; i < ZVP_CAL_PARAM_COUNT; i++) {
         lv_obj_t *tile = lv_button_create(ui->cal_fine_layer);
@@ -1899,7 +1910,7 @@ static void build_cal_fine_layer(zvp_ui_t *ui, lv_obj_t *parent)
     lv_obj_set_style_pad_row(ui->btn_cal_fine_reset, -2, 0);
     lv_obj_add_event_cb(ui->btn_cal_fine_reset, on_cal_fine_reset_clicked, LV_EVENT_CLICKED, NULL);
     make_label(ui->btn_cal_fine_reset, "\xee\x80\x87", &zvp_font_lut_icons, ZVP_COLOR_WHITE);
-    lv_obj_t *lbl_cr = make_label(ui->btn_cal_fine_reset, "重置", &zvp_font_zh18, ZVP_COLOR_WHITE);
+    lv_obj_t *lbl_cr = make_label(ui->btn_cal_fine_reset, ZVP_TR("重置", "Rst"), &zvp_font_zh18, ZVP_COLOR_WHITE);
     lv_label_set_long_mode(lbl_cr, LV_LABEL_LONG_CLIP);
 
     lv_obj_add_flag(ui->cal_fine_layer, LV_OBJ_FLAG_HIDDEN);
@@ -1956,16 +1967,16 @@ void zvp_ui_build(zvp_ui_t *ui)
     lv_obj_set_style_radius(ui->nav_list, 2, LV_PART_SCROLLBAR);
 
     static const char *nav_titles[ZVP_PAGE_COUNT] = {
-        "滤镜",
-        "快门音",
-        "比例",
-        "校色",
+        ZVP_TR("滤镜", "LUT"),
+        ZVP_TR("快门音", "Sound"),
+        ZVP_TR("比例", "Ratio"),
+        ZVP_TR("校色", "Color"),
         "5G WiFi",
         "cRAW",
-        "共享",
-        "外录",
-        "超采",
-        "设置"
+        ZVP_TR("共享", "Share"),
+        ZVP_TR("外录", "Rec"),
+        ZVP_TR("超采", "HiRes"),
+        ZVP_TR("设置", "Setup")
     };
     for (int i = 0; i < ZVP_PAGE_COUNT; ++i) {
         lv_obj_t *btn = lv_button_create(ui->nav_list);
@@ -1979,7 +1990,7 @@ void zvp_ui_build(zvp_ui_t *ui)
         ui->nav_btns[i] = btn;
     }
 
-    ui->lbl_nav_hint = make_label(ui->left_nav, "C1 开/关", &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+    ui->lbl_nav_hint = make_label(ui->left_nav, ZVP_TR("C1 开/关", "C1 Menu"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
     lv_obj_set_width(ui->lbl_nav_hint, 88);
     lv_obj_set_style_text_align(ui->lbl_nav_hint, LV_TEXT_ALIGN_CENTER, 0);
     lv_obj_set_style_pad_top(ui->lbl_nav_hint, 1, 0);
@@ -2836,8 +2847,8 @@ void zvp_ui_refresh(zvp_ui_t *ui)
                 char badge_buf[16];
                 bool is_cur = false;
                 if (!ui->lut_sd_has_card_files && r == 0u) {
-                    snprintf(row_buf, sizeof(row_buf), "无ZVC包");
-                    snprintf(badge_buf, sizeof(badge_buf), "重扫");
+                    snprintf(row_buf, sizeof(row_buf), "%s", ZVP_TR("无ZVC包", "No ZVC"));
+                    snprintf(badge_buf, sizeof(badge_buf), "%s", ZVP_TR("重扫", "Scan"));
                 } else {
                     uint32_t item_idx = ui->lut_sd_has_card_files ? r : (r - 1u);
                     const zvp_lut_sd_item_t *it = &ui->lut_sd_items[item_idx];
@@ -2920,7 +2931,7 @@ void zvp_ui_refresh(zvp_ui_t *ui)
         snprintf(vbufs[ZVP_LUT_PARAM_FADE],       16, "%u",  (unsigned)adj->fade);
         snprintf(vbufs[ZVP_LUT_PARAM_SATURATION], 16, "%+d", (int)adj->saturation);
         if (sh == ZVP_LUT_SHARPNESS_NATIVE) {
-            snprintf(vbufs[ZVP_LUT_PARAM_SHARPNESS], 16, "原生");
+            snprintf(vbufs[ZVP_LUT_PARAM_SHARPNESS], 16, "%s", ZVP_TR("原生", "Orig"));
         } else {
             snprintf(vbufs[ZVP_LUT_PARAM_SHARPNESS], 16, "%+d", (int)sh);
         }
@@ -2933,7 +2944,7 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 
     /* 5GHz 状态更新 */
     set_badge_checked(ui->badge_wifi5g, ui->lbl_wifi5g_badge,
-                      rt->wifi.enabled, rt->wifi.enabled ? "已开启" : "已关闭");
+                      rt->wifi.enabled, rt->wifi.enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
     lv_obj_set_style_opa(ui->ch_grid, rt->wifi.enabled ? LV_OPA_COVER : 175, 0);
     lv_label_set_text(ui->lbl_wifi_status, rt->wifi.last_msg);
 
@@ -2953,13 +2964,15 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 
     /* 自定义快门音页及小悬浮窗更新 */
     set_badge_checked(ui->badge_shutter_enable, ui->lbl_shutter_badge,
-                      rt->shutter_sound_enabled, rt->shutter_sound_enabled ? "已开启" : "已关闭");
+                      rt->shutter_sound_enabled, rt->shutter_sound_enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
     lv_label_set_text(ui->lbl_shutter_status,
-                      rt->shutter_sound_enabled ? "快门按下自动播放" : "已关闭 (点击或OK开启)");
+                      rt->shutter_sound_enabled
+                          ? ZVP_TR("快门按下自动播放", "Auto play on shutter")
+                          : ZVP_TR("已关闭 (点击或OK开启)", "OFF (Tap or OK to enable)"));
     set_badge_checked(ui->badge_mini_enable, ui->lbl_mini_badge,
-                      rt->mini_widget_enabled, rt->mini_widget_enabled ? "已开启" : "已关闭");
+                      rt->mini_widget_enabled, rt->mini_widget_enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
 
-    const char *cur_snd = rt->sound.selected_name[0] ? rt->sound.selected_name : "内置: 清脆快门";
+    const char *cur_snd = rt->sound.selected_name[0] ? rt->sound.selected_name : ZVP_TR("内置: 清脆快门", "Built-in: Crisp");
     lv_label_set_text(ui->lbl_sound_name, cur_snd);
     if (rt->sound.last_source_label[0]) {
         lv_label_set_text(ui->lbl_sound_src, rt->sound.last_source_label);
@@ -2967,22 +2980,24 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 
     char test_buf[96];
     if (rt->sound.last_error != 0) {
-        snprintf(test_buf, sizeof(test_buf), "转换失败 err=%d (请检查16bit PCM WAV)", (int)rt->sound.last_error);
+        snprintf(test_buf, sizeof(test_buf), ZVP_TR("转换失败 err=%d (请检查16bit PCM WAV)", "Convert err=%d (Need 16bit PCM WAV)"), (int)rt->sound.last_error);
     } else if (rt->sound.play_count > 0u) {
-        snprintf(test_buf, sizeof(test_buf), "已播放 %u 次 (%uB F0)",
+        snprintf(test_buf, sizeof(test_buf), ZVP_TR("已播放 %u 次 (%uB F0)", "Played %ux (%uB F0)"),
                  (unsigned)rt->sound.play_count, (unsigned)rt->sound.last_f0_bytes);
     } else {
-        snprintf(test_buf, sizeof(test_buf), "目录: PRIVATE/M4ROOT/GENERAL/SOUNDS");
+        snprintf(test_buf, sizeof(test_buf), "%s", ZVP_TR("目录: PRIVATE/M4ROOT/GENERAL/SOUNDS", "Dir: PRIVATE/M4ROOT/GENERAL/SOUNDS"));
     }
     lv_label_set_text(ui->lbl_sound_test, test_buf);
 
     if (ui->lbl_mini_play) {
         char mini_txt[48];
         const char *short_name = cur_snd;
-        if (strncmp(cur_snd, "内置: ", sizeof("内置: ") - 1u) == 0) {
-            short_name = cur_snd + (sizeof("内置: ") - 1u);
+        const char *builtin_pfx = ZVP_TR("内置: ", "Built-in: ");
+        size_t pfx_len = strlen(builtin_pfx);
+        if (strncmp(cur_snd, builtin_pfx, pfx_len) == 0) {
+            short_name = cur_snd + pfx_len;
         }
-        snprintf(mini_txt, sizeof(mini_txt), "播: %.14s", short_name);
+        snprintf(mini_txt, sizeof(mini_txt), ZVP_TR("播: %.14s", "Play: %.13s"), short_name);
         lv_label_set_text(ui->lbl_mini_play, mini_txt);
     }
 
@@ -2990,17 +3005,17 @@ void zvp_ui_refresh(zvp_ui_t *ui)
     if (ui->btn_aspect_enable) {
         const zvp_aspect_preset_t *cur_p = zvp_aspect_get_current_preset(&rt->aspect);
         set_badge_checked(ui->badge_aspect_enable, ui->lbl_aspect_badge,
-                          rt->aspect.enabled, rt->aspect.enabled ? "已开启" : "已关闭");
+                          rt->aspect.enabled, rt->aspect.enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
         char asp_buf[96];
         if (rt->aspect.enabled && rt->aspect.layout.valid) {
-            snprintf(asp_buf, sizeof(asp_buf), "%s · %dx%d (画面 %dx%d)",
+            snprintf(asp_buf, sizeof(asp_buf), ZVP_TR("%s · %dx%d (画面 %dx%d)", "%s · %dx%d (View %dx%d)"),
                      cur_p->label,
                      (int)rt->aspect.layout.frame_rect.w,
                      (int)rt->aspect.layout.frame_rect.h,
                      (int)rt->aspect.layout.view_rect.w,
                      (int)rt->aspect.layout.view_rect.h);
         } else {
-            snprintf(asp_buf, sizeof(asp_buf), "已选中 %s · 去底栏实拍基准 %dx%d",
+            snprintf(asp_buf, sizeof(asp_buf), ZVP_TR("已选中 %s · 去底栏实拍基准 %dx%d", "Selected %s · View base %dx%d"),
                      cur_p->label,
                      (int)rt->aspect.layout.view_rect.w,
                      (int)rt->aspect.layout.view_rect.h);
@@ -3028,29 +3043,29 @@ void zvp_ui_refresh(zvp_ui_t *ui)
     /* 设置与安全页更新 */
     bool c1_excl = (rt->input.c1_mode == ZVP_C1_MODE_SHORT_EXCLUSIVE);
     set_badge_checked(ui->badge_c1_mode, ui->lbl_c1_mode,
-                      c1_excl, c1_excl ? "短按独占" : "长按推荐");
+                      c1_excl, c1_excl ? ZVP_TR("短按独占", "Short") : ZVP_TR("长按推荐", "Hold >=.5s"));
 
     set_badge_checked(ui->badge_auto_flip, ui->lbl_auto_flip_badge,
-                      rt->input.auto_flip, rt->input.auto_flip ? "已开启" : "已关闭");
+                      rt->input.auto_flip, rt->input.auto_flip ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
     lv_label_set_text(ui->lbl_flip_state,
                       rt->input.auto_flip
-                          ? (rt->input.hw_flipped ? "自动跟随 · 180°" : "自动跟随 · 正向")
-                          : "保持正向");
+                          ? (rt->input.hw_flipped ? ZVP_TR("自动跟随 · 180°", "Auto · 180°") : ZVP_TR("自动跟随 · 正向", "Auto · Normal"))
+                          : ZVP_TR("保持正向", "Keep Normal"));
 
     if (ui->btn_native_touch) {
         zvp_menu_touch_stats_t mtf_st;
         zvp_menu_touch_get_stats(&mtf_st);
         bool mtf_on = rt->native_menu_touch_enabled;
         set_badge_checked(ui->badge_native_touch, ui->lbl_native_touch_badge,
-                          mtf_on, mtf_on ? "已开启" : "已关闭");
+                          mtf_on, mtf_on ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
         if (!mtf_on) {
-            lv_label_set_text(ui->lbl_native_touch_state, "已暂停 · 保持原厂无触控菜单");
+            lv_label_set_text(ui->lbl_native_touch_state, ZVP_TR("已暂停 · 保持原厂无触控菜单", "Paused · Stock menu (no touch)"));
         } else if (mtf_st.hooks_installed) {
             lv_label_set_text_fmt(ui->lbl_native_touch_state,
-                                  "已就绪 · 已处理 %u 次点击",
+                                  ZVP_TR("已就绪 · 已处理 %u 次点击", "Ready · %u taps handled"),
                                   (unsigned)mtf_st.events_handled);
         } else {
-            lv_label_set_text(ui->lbl_native_touch_state, "钩子待激活 · 检查基址/序言");
+            lv_label_set_text(ui->lbl_native_touch_state, ZVP_TR("钩子待激活 · 检查基址/序言", "Hooks pending · Check addr"));
         }
     }
 
@@ -3067,33 +3082,33 @@ void zvp_ui_refresh(zvp_ui_t *ui)
 
     /* 2K cRAW 纯内存录制页更新 */
     if (ui->btn_craw_mode) {
-        const char *badge_txt = "旁路";
+        const char *badge_txt = ZVP_TR("旁路", "Bypass");
         bool active = (rt->craw.mode != ZVP_CRAW_LIRO_BYPASS);
         if (rt->craw.mode == ZVP_CRAW_LIRO_SPY_ONLY) {
-            badge_txt = "观测";
+            badge_txt = ZVP_TR("观测", "Spy");
         } else if (rt->craw.mode == ZVP_CRAW_LIRO_ARM_2K) {
-            badge_txt = "2K接管";
+            badge_txt = ZVP_TR("2K接管", "2K Arm");
         } else if (rt->craw.mode == ZVP_CRAW_LIRO_RAW_W0) {
             badge_txt = "W0RAW";
         }
         set_badge_checked(ui->badge_craw_mode, ui->lbl_craw_mode_badge, active, badge_txt);
         lv_label_set_text(ui->lbl_craw_mode_desc,
-                          rt->craw.status_msg[0] ? rt->craw.status_msg : "未挂载");
+                          rt->craw.status_msg[0] ? rt->craw.status_msg : ZVP_TR("未挂载", "Unmounted"));
 
         if (ui->lbl_craw_pool) {
             char pbuf[48];
             if (rt->craw.pool_allocated) {
-                snprintf(pbuf, sizeof(pbuf), "%.1fM/%u槽",
+                snprintf(pbuf, sizeof(pbuf), ZVP_TR("%.1fM/%u槽", "%.1fM/%u"),
                          (double)rt->craw.pool_total_bytes / 1048576.0,
                          (unsigned)rt->craw.total_slots);
             } else {
-                snprintf(pbuf, sizeof(pbuf), "未分配");
+                snprintf(pbuf, sizeof(pbuf), "%s", ZVP_TR("未分配", "Unalloc"));
             }
             lv_label_set_text(ui->lbl_craw_pool, pbuf);
         }
         if (ui->lbl_craw_snap) {
             char sbuf[48];
-            snprintf(sbuf, sizeof(sbuf), "已存 %u 帧", (unsigned)rt->craw.frames_written);
+            snprintf(sbuf, sizeof(sbuf), ZVP_TR("已存 %u 帧", "Saved %u"), (unsigned)rt->craw.frames_written);
             lv_label_set_text(ui->lbl_craw_snap, sbuf);
         }
         if (ui->lbl_craw_telem_1) {
@@ -3127,43 +3142,50 @@ void zvp_ui_refresh(zvp_ui_t *ui)
         bool cal_on = rt->color_cal.enabled;
         bool cal_cmp = cal_on && rt->color_cal.compare_original;
         set_badge_checked(ui->badge_cal_enable, ui->lbl_cal_badge,
-                          cal_on, cal_on ? "已开启" : "已关闭");
+                          cal_on, cal_on ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
         if (ui->btn_cal_compare && ui->lbl_cal_compare) {
             if (cal_cmp) {
                 lv_obj_add_state(ui->btn_cal_compare, LV_STATE_CHECKED);
                 lv_obj_t *t = lv_obj_get_child(ui->btn_cal_compare, 0);
                 if (t) lv_obj_set_style_text_color(t, ZVP_COLOR_BG_BLACK, 0);
                 lv_obj_set_style_text_color(ui->lbl_cal_compare, ZVP_COLOR_BG_BLACK, 0);
-                lv_label_set_text(ui->lbl_cal_compare, "原色预览中");
+                lv_label_set_text(ui->lbl_cal_compare, ZVP_TR("原色预览中", "Orig Preview"));
             } else {
                 lv_obj_clear_state(ui->btn_cal_compare, LV_STATE_CHECKED);
                 lv_obj_t *t = lv_obj_get_child(ui->btn_cal_compare, 0);
                 if (t) lv_obj_set_style_text_color(t, ZVP_COLOR_WHITE, 0);
                 lv_obj_set_style_text_color(ui->lbl_cal_compare, ZVP_COLOR_TEXT_SUB, 0);
-                lv_label_set_text(ui->lbl_cal_compare, cal_on ? "校色生效中" : "点击对比");
+                lv_label_set_text(ui->lbl_cal_compare, cal_on ? ZVP_TR("校色生效中", "Cal Active") : ZVP_TR("点击对比", "Tap Compare"));
             }
         }
         if (ui->lbl_cal_preset) {
             const zvp_cal_preset_info_t *pi = zvp_cal_get_preset(rt->color_cal.preset_idx);
-            lv_label_set_text(ui->lbl_cal_preset, pi ? pi->short_name : "自定义");
+            lv_label_set_text(ui->lbl_cal_preset, pi ? pi->short_name : ZVP_TR("自定义", "Custom"));
         }
         if (ui->lbl_cal_status) {
             char stbuf[96];
-            snprintf(stbuf, sizeof(stbuf), "%s\n重刷:%u",
-                     rt->color_cal.factory_captured ? "已备份原厂" : "待采集基准",
+            snprintf(stbuf, sizeof(stbuf), ZVP_TR("%s\n重刷:%u", "%s\nSync:%u"),
+                     rt->color_cal.factory_captured ? ZVP_TR("已备份原厂", "Base OK") : ZVP_TR("待采集基准", "No Base"),
                      (unsigned)rt->color_cal.reapply_count);
             lv_label_set_text(ui->lbl_cal_status, stbuf);
         }
 
         static const char *const k_cal_top_names[ZVP_CAL_PARAM_COUNT] = {
-            "色温(暖/冷)", "色调(红/绿)", "饱和度", "对比度", "伽马(明暗)", "红增益(R)", "绿增益(G)", "蓝增益(B)"
+            ZVP_TR("色温(暖/冷)", "Temp (W/C)"),
+            ZVP_TR("色调(红/绿)", "Tint (R/G)"),
+            ZVP_TR("饱和度", "Saturation"),
+            ZVP_TR("对比度", "Contrast"),
+            ZVP_TR("伽马(明暗)", "Gamma"),
+            ZVP_TR("红增益(R)", "Red Gain (R)"),
+            ZVP_TR("绿增益(G)", "Green Gain (G)"),
+            ZVP_TR("蓝增益(B)", "Blue Gain (B)")
         };
         uint32_t sel_p = ((uint32_t)ui->cal_sel_param < ZVP_CAL_PARAM_COUNT)
                              ? (uint32_t)ui->cal_sel_param
                              : 0u;
         if (ui->lbl_cal_top_param) {
             if (cal_cmp) {
-                lv_label_set_text(ui->lbl_cal_top_param, "原色对比预览中 · OK/点击恢复");
+                lv_label_set_text(ui->lbl_cal_top_param, ZVP_TR("原色对比预览中 · OK/点击恢复", "Compare Orig · Tap/OK restore"));
             } else {
                 int v = (int)rt->color_cal.params.vals[sel_p];
                 char tbuf[64];

@@ -1,20 +1,21 @@
 #include "zvp_aspect.h"
 #include "zvp_abi.h"
+#include "zvp_i18n.h"
 #include <string.h>
 
 static const zvp_aspect_preset_t s_aspect_presets[ZVP_ASPECT_PRESET_COUNT] = {
-    { "17:6",   "超宽全景 (17:6)",       17u,  6u },
-    { "65:24",  "哈苏 XPan (65:24)",     65u, 24u },
-    { "2.39:1", "变形宽银幕 (2.39:1)",  239u, 100u },
-    { "2.35:1", "电影宽银幕 (2.35:1)",   47u, 20u },
-    { "21:9",   "宽屏电影 (21:9 / 7:3)",  7u,  3u },
-    { "16:9",   "高清宽屏 (16:9)",       16u,  9u },
-    { "3:2",    "经典全画幅 (3:2)",       3u,  2u },
-    { "7:6",    "中画幅 6x7 (7:6)",       7u,  6u },
-    { "5:4",    "大画幅 4x5 (5:4)",       5u,  4u },
-    { "1:1",    "方画幅 (1:1)",           1u,  1u },
-    { "4:5",    "竖拍人像 (4:5)",         4u,  5u },
-    { "9:16",   "竖屏视频 (9:16)",        9u, 16u }
+    { "17:6",   ZVP_TR("超宽全景 (17:6)",       "UltraWide (17:6)"),       17u,  6u },
+    { "65:24",  ZVP_TR("哈苏 XPan (65:24)",     "XPan (65:24)"),           65u, 24u },
+    { "2.39:1", ZVP_TR("变形宽银幕 (2.39:1)",  "Anamorphic (2.39:1)"),  239u, 100u },
+    { "2.35:1", ZVP_TR("电影宽银幕 (2.35:1)",   "CinemaScope (2.35:1)"),   47u, 20u },
+    { "21:9",   ZVP_TR("宽屏电影 (21:9 / 7:3)",  "Cinema (21:9 / 7:3)"),     7u,  3u },
+    { "16:9",   ZVP_TR("高清宽屏 (16:9)",       "HD Wide (16:9)"),         16u,  9u },
+    { "3:2",    ZVP_TR("经典全画幅 (3:2)",       "Classic Full (3:2)"),      3u,  2u },
+    { "7:6",    ZVP_TR("中画幅 6x7 (7:6)",       "MedFmt 6x7 (7:6)"),        7u,  6u },
+    { "5:4",    ZVP_TR("大画幅 4x5 (5:4)",       "LargeFmt 4x5 (5:4)"),      5u,  4u },
+    { "1:1",    ZVP_TR("方画幅 (1:1)",           "Square (1:1)"),            1u,  1u },
+    { "4:5",    ZVP_TR("竖拍人像 (4:5)",         "Portrait (4:5)"),          4u,  5u },
+    { "9:16",   ZVP_TR("竖屏视频 (9:16)",        "Vertical (9:16)"),         9u, 16u }
 };
 
 static int16_t clamp_i16(int32_t v, int32_t lo, int32_t hi)
@@ -123,11 +124,11 @@ void zvp_aspect_cycle_par_mode(zvp_aspect_ctx_t *ctx, int step)
 const char *zvp_aspect_style_name(zvp_aspect_style_t style)
 {
     switch (style) {
-    case ZVP_ASPECT_STYLE_FRAME_ONLY:  return "仅框线";
-    case ZVP_ASPECT_STYLE_DIM_45:      return "45%压暗";
-    case ZVP_ASPECT_STYLE_DIM_75:      return "75%压暗";
-    case ZVP_ASPECT_STYLE_SOLID_BLACK: return "纯黑遮幅";
-    default:                           return "45%压暗";
+    case ZVP_ASPECT_STYLE_FRAME_ONLY:  return ZVP_TR("仅框线", "Frame Only");
+    case ZVP_ASPECT_STYLE_DIM_45:      return ZVP_TR("45%压暗", "45% Dim");
+    case ZVP_ASPECT_STYLE_DIM_75:      return ZVP_TR("75%压暗", "75% Dim");
+    case ZVP_ASPECT_STYLE_SOLID_BLACK: return ZVP_TR("纯黑遮幅", "Solid Black");
+    default:                           return ZVP_TR("45%压暗", "45% Dim");
     }
 }
 
@@ -145,21 +146,21 @@ uint8_t zvp_aspect_style_opa(zvp_aspect_style_t style)
 const char *zvp_aspect_guide_name(zvp_aspect_guide_t guide)
 {
     switch (guide) {
-    case ZVP_ASPECT_GUIDE_NONE:   return "无框线";
-    case ZVP_ASPECT_GUIDE_BORDER: return "构图框线";
-    case ZVP_ASPECT_GUIDE_THIRDS: return "框+三分线";
-    default:                      return "构图框线";
+    case ZVP_ASPECT_GUIDE_NONE:   return ZVP_TR("无框线", "No Frame");
+    case ZVP_ASPECT_GUIDE_BORDER: return ZVP_TR("构图框线", "Frame");
+    case ZVP_ASPECT_GUIDE_THIRDS: return ZVP_TR("框+三分线", "Rule of 3rds");
+    default:                      return ZVP_TR("构图框线", "Frame");
     }
 }
 
 const char *zvp_aspect_par_mode_name(zvp_aspect_par_mode_t mode)
 {
     switch (mode) {
-    case ZVP_ASPECT_PAR_AUTO: return "自动跟画面";
-    case ZVP_ASPECT_PAR_1_1:  return "实拍去底栏";
-    case ZVP_ASPECT_PAR_9_8:  return "全屏无底栏";
-    case ZVP_ASPECT_PAR_4_3:  return "16:9 画面";
-    default:                  return "自动跟画面";
+    case ZVP_ASPECT_PAR_AUTO: return ZVP_TR("自动跟画面", "Auto Frame");
+    case ZVP_ASPECT_PAR_1_1:  return ZVP_TR("实拍去底栏", "No Bar 1:1");
+    case ZVP_ASPECT_PAR_9_8:  return ZVP_TR("全屏无底栏", "Full 9:8");
+    case ZVP_ASPECT_PAR_4_3:  return ZVP_TR("16:9 画面", "16:9 View");
+    default:                  return ZVP_TR("自动跟画面", "Auto Frame");
     }
 }
 

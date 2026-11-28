@@ -1,6 +1,8 @@
 # Build artifacts
 build-host/
+build-host-en/
 build-arm/
+build-arm-en/
 CMakeFiles/
 CMakeCache.txt
 cmake_install.cmake
