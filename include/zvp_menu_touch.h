@@ -26,6 +26,11 @@ extern "C" {
 #define ZVP_MTF_ACT_FN_SELECT    10u
 #define ZVP_MTF_ACT_FN_ENTER     11u
 #define ZVP_MTF_ACT_FN_CANCEL    12u
+#define ZVP_MTF_ACT_PB_NEXT      20u
+#define ZVP_MTF_ACT_PB_PREV      21u
+#define ZVP_MTF_ACT_PB_ZOOM_IN   22u
+#define ZVP_MTF_ACT_PB_ZOOM_OUT  23u
+#define ZVP_MTF_ACT_PB_PAN       24u
 
 typedef enum {
     ZVP_MTF_GESTURE_TAP = 0,
@@ -59,6 +64,14 @@ int zvp_menu_touch_fn_tile_index(int16_t x, int16_t y);
 zvp_mtf_gesture_t zvp_menu_touch_classify_main_swipe(int dx, int dy, bool has_press);
 zvp_mtf_gesture_t zvp_menu_touch_classify_popup_swipe(int dx, int dy, bool has_press);
 int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out_dir_action);
+zvp_mtf_gesture_t zvp_menu_touch_classify_pb_swipe(int dx, int dy, int max_travel, bool has_press);
+bool zvp_menu_touch_is_double_tap(uint32_t dt_ms,
+                                  int16_t cur_x, int16_t cur_y,
+                                  int16_t prev_x, int16_t prev_y,
+                                  bool prev_valid, int max_travel);
+int zvp_menu_touch_zoom_pan_step(int *accum_dx, int *accum_dy, int step_px);
+int zvp_menu_touch_visible_rows(int total_rows);
+int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe);
 
 /* 真机运行期管理接口（在宿主测试中为空桩） */
 int  zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops);

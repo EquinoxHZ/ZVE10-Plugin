@@ -1,3 +1,8 @@
+#if defined(__arm__) && !defined(ZVP_HOST_TEST)
+#include <dlfcn.h>
+__asm__(".symver dlsym, dlsym@GLIBC_2.4");
+#endif
+
 #include "zvp_menu_touch.h"
 #include "zvp_core.h"
 
@@ -72,7 +77,78 @@ int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out
     return 12 - diff;
 }
 
+zvp_mtf_gesture_t zvp_menu_touch_classify_pb_swipe(int dx, int dy, int max_travel, bool has_press)
+{
+    (void)max_travel;
+    return zvp_menu_touch_classify_main_swipe(dx, dy, has_press);
+}
+
+bool zvp_menu_touch_is_double_tap(uint32_t dt_ms,
+                                  int16_t cur_x, int16_t cur_y,
+                                  int16_t prev_x, int16_t prev_y,
+                                  bool prev_valid, int max_travel)
+{
+    if (!prev_valid || max_travel > 20 || dt_ms == 0u || dt_ms > 380u) {
+        return false;
+    }
+    return iabs_val((int)cur_x - (int)prev_x) <= 40 &&
+           iabs_val((int)cur_y - (int)prev_y) <= 40;
+}
+
+int zvp_menu_touch_zoom_pan_step(int *accum_dx, int *accum_dy, int step_px)
+{
+    if (!accum_dx || !accum_dy || step_px <= 0) {
+        return -1;
+    }
+    int ax = iabs_val(*accum_dx);
+    int ay = iabs_val(*accum_dy);
+    if (ax >= ay && ax >= step_px) {
+        if (*accum_dx > 0) {
+            *accum_dx -= step_px;
+            return 2; /* LEFT: 手指右拖，视口左移 */
+        }
+        *accum_dx += step_px;
+        return 3; /* RIGHT: 手指左拖，视口右移 */
+    }
+    if (ay >= step_px) {
+        if (*accum_dy > 0) {
+            *accum_dy -= step_px;
+            return 0; /* UP: 手指下拖，视口上移 */
+        }
+        *accum_dy += step_px;
+        return 1; /* DOWN: 手指上拖，视口下移 */
+    }
+    return -1;
+}
+
+int zvp_menu_touch_visible_rows(int total_rows)
+{
+    if (total_rows < 0 || total_rows > 16) {
+        return -1;
+    }
+    return (total_rows > 6) ? 6 : total_rows;
+}
+
+int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe)
+{
+    if (swipe == ZVP_MTF_GESTURE_SWIPE_LEFT) {
+        return 14; /* ViewSinglePb::slot73 act 14 -> 0xd04 (+jump_count 下一张) */
+    }
+    if (swipe == ZVP_MTF_GESTURE_SWIPE_RIGHT) {
+        return 12; /* ViewSinglePb::slot73 act 12 -> 0xd05 (-jump_count 上一张) */
+    }
+    return -1;
+}
+
 #if defined(__arm__) && !defined(ZVP_HOST_TEST)
+
+#include <stdarg.h>
+#include <sys/syscall.h>
+#include <time.h>
+#include <unistd.h>
+
+#define MTF_DIAG_LOG_PATH      "/tmp/zvp_mtf.log"
+#define MTF_DIAG_LOG_MAX_LINES 300u
 
 /* ============================================================================
  * Sony ZV-E10 FW 2.02 / 2.03 实证二进制偏移定义
@@ -82,6 +158,7 @@ int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out
 /* libObj.so */
 #define MTF_OFF_HOOK_REL       0x00618000u
 #define MTF_OFF_HOOK_PRS       0x0061810Cu
+#define MTF_OFF_HOOK_MOV       0x006181C8u
 #define MTF_OFF_SYSTEM_ADDR    0x0145CB1Cu
 #define MTF_OFF_GET_POS        0x006172CDu
 #define MTF_OFF_LOOKUP         0x005F05AFu
@@ -89,8 +166,10 @@ int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out
 #define MTF_OFF_INHERITED      0x00613BD1u
 #define MTF_OFF_CREATE_EVT     0x0012C651u
 #define MTF_OFF_PUSH_EVT       0x0012C62Du
-#define MTF_OFF_VIEW_MGR_PTR   0x0149221Cu
-#define MTF_OFF_VIEW_MGR_GOT   0x013DC7B4u
+#define MTF_OFF_VIEW_MGR_PTR     0x014921D4u /* FW 2.03 pViewManager (.bss) */
+#define MTF_OFF_VIEW_MGR_GOT     0x013DC76Cu /* FW 2.03 GOT slot pViewManager */
+#define MTF_OFF_VIEW_MGR_PTR_202 0x0149221Cu /* FW 2.02 pViewManager (.bss) */
+#define MTF_OFF_VIEW_MGR_GOT_202 0x013DC7B4u /* FW 2.02 GOT slot pViewManager */
 
 /* viewUnified2.so */
 #define MTF_OFF_VTV_PAS_TAB    0x00C09E28u
@@ -99,9 +178,17 @@ int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out
 #define MTF_OFF_POPUP_NEXT     0x00861B79u
 #define MTF_OFF_REFRESH        0x008629F9u
 #define MTF_OFF_CLOSE_POPUP    0x008620E1u
-#define MTF_OFF_VTV_SET_MENU   0x00BA2C8Cu
+#define MTF_OFF_VTV_SET_MENU   0x00BAABB0u
+#define MTF_OFF_SLOT70_SM      0x002FCCC1u
 #define MTF_OFF_ACTION_DISP    0x0030412Bu
+#define MTF_OFF_SM_SET_SEL     0x0030002Du
+#define MTF_OFF_SM_REFRESH     0x002F5999u
+#define MTF_OFF_VIEW_DRAW      0x0018BED5u
 #define MTF_OFF_FN_EXISTENCE   0x0059140Du
+#define MTF_OFF_VTV_SINGLE_PB  0x00BA68A8u
+#define MTF_OFF_PB_ACTION      0x00253F79u
+#define MTF_OFF_VTV_ZOOM_PB    0x00C18CF0u
+#define MTF_OFF_ZOOM_ACTION    0x008CAB71u
 
 /* viewUnified4.so */
 #define MTF_OFF_VTV_VIEW_FN    0x00317BD8u
@@ -110,17 +197,20 @@ int zvp_menu_touch_fn_ring_steps(uint32_t cur_idx, uint32_t target_idx, int *out
 #define MTF_OFF_FN_SHOW_CURSOR 0x002284B5u /* +1 Thumb */
 #define MTF_OFF_FN_UPDATE_TILE 0x0022C439u /* +1 Thumb */
 
-/* CautionConfig.so */
-#define MTF_OFF_VTV_NODE       0x00FAB968u
-#define MTF_OFF_SEL_INDEX      0x00B8E127u
-#define MTF_OFF_IDX_CHILD      0x00B8E0CBu
-#define MTF_OFF_SET_INDEX      0x00B8E5EBu
+/* CautionConfig.so 虚表槽位偏移（兼容全部派生 CmnViewSettingNode 类） */
+#define MTF_VT_NODE_GET_CNT    0x10u /* getCountSelectable(int&) */
+#define MTF_VT_NODE_GET_SRSUB  0x24u /* getSubItemBySRNum(int, Node**) */
+#define MTF_VT_NODE_GET_SRSEL  0x30u /* getSRNumSelectedItem(int&) */
+#define MTF_VT_NODE_SET_SRSEL  0xC0u /* setItemSelectedBySRNum(int) */
 
-#define MTF_EVT_KEY_ENTER      0x15010042u
-#define MTF_EVT_KEY_FN         0x150100F2u
+#define MTF_EVT_KEY_ENTER      0x15010040u
+#define MTF_EVT_KEY_RIGHT      0x15010070u
+#define MTF_EVT_KEY_LEFT       0x15010080u
+#define MTF_EVT_KEY_FN         0x150100F0u
 #define MTF_MAX_TABS           6u
 #define MTF_MAX_PAGES          15u
 #define MTF_MAX_ROWS           6u
+#define MTF_PB_PAN_STEP_PX     28
 
 struct mtf_point {
     float x;
@@ -133,11 +223,16 @@ static const uint8_t k_orig_rel[12] = {
 static const uint8_t k_orig_prs[12] = {
     0x2Du, 0xE9u, 0xF0u, 0x47u, 0x88u, 0xB0u, 0x4Fu, 0xF0u, 0x14u, 0x09u, 0x01u, 0x22u
 };
+static const uint8_t k_orig_mov[12] = {
+    0x2Du, 0xE9u, 0xF0u, 0x47u, 0x8Au, 0xB0u, 0x4Fu, 0xF0u, 0x14u, 0x08u, 0x04u, 0xAFu
+};
 
 extern uint32_t zvp_mtf_orig_release(void *system, void *message);
 extern uint32_t zvp_mtf_orig_press(void *system, void *message);
+extern uint32_t zvp_mtf_orig_move(void *system, void *message);
 extern uint32_t zvp_mtf_rel_resume_slot;
 extern uint32_t zvp_mtf_prs_resume_slot;
+extern uint32_t zvp_mtf_mov_resume_slot;
 
 typedef struct zvp_mtf_ctx {
     bool     initialized;
@@ -151,17 +246,54 @@ typedef struct zvp_mtf_ctx {
     int16_t  press_y;
     bool     press_valid;
 
+    /* 回放触摸拖拽与双击状态 */
+    int16_t  pb_move_last_x;
+    int16_t  pb_move_last_y;
+    int      pb_accum_dx;
+    int      pb_accum_dy;
+    int      pb_max_travel;
+    bool     pb_pan_moved;
+    uint64_t pb_last_tap_ms;
+    int16_t  pb_last_tap_x;
+    int16_t  pb_last_tap_y;
+    bool     pb_last_tap_valid;
+
     uint32_t lib_base;
     uint32_t view2_base;
     uint32_t view4_base;
     uint32_t caution_base;
-    uint32_t cached_menu;
     uint32_t cached_fn_view;
 
     zvp_menu_touch_ops_t ops;
 } zvp_mtf_ctx_t;
 
 static zvp_mtf_ctx_t s_mtf;
+
+static uint64_t mtf_now_ms(void);
+
+static void mtf_diagf(const char *fmt, ...)
+{
+    static uint32_t s_diag_lines = 0u;
+    char msg[320];
+    va_list ap;
+    va_start(ap, fmt);
+    int n = vsnprintf(msg, sizeof(msg), fmt, ap);
+    va_end(ap);
+    if (n < 0) {
+        return;
+    }
+    zvp_logf("%s", msg);
+
+    const char *mode = ((s_diag_lines % MTF_DIAG_LOG_MAX_LINES) == 0u) ? "w" : "a";
+    FILE *fp = fopen(MTF_DIAG_LOG_PATH, mode);
+    if (fp) {
+        fprintf(fp, "[%llu] %s\n", (unsigned long long)mtf_now_ms(), msg);
+        fflush(fp);
+        fsync(fileno(fp));
+        fclose(fp);
+    }
+    s_diag_lines++;
+}
 
 static inline uint32_t rd32(uint32_t addr, uint32_t off)
 {
@@ -254,70 +386,336 @@ static void push_async_event(uint32_t event_id, uint8_t ev_type)
 
 static void push_key_click(uint32_t key)
 {
-    push_async_event(key, 4u);
-    push_async_event(key, 2u);
+    uint32_t base = key & ~0xFu;
+    push_async_event(base | 2u, 4u);
+    push_async_event(base | 1u, 4u);
 }
 
 static uint32_t get_view_mgr(void)
 {
-    uint32_t vm = rd32(s_mtf.lib_base + MTF_OFF_VIEW_MGR_PTR, 0u);
-    if (!is_valid_ptr(vm)) {
-        uint32_t got_vm = rd32(s_mtf.lib_base + MTF_OFF_VIEW_MGR_GOT, 0u);
-        if (is_valid_ptr(got_vm)) {
-            vm = rd32(got_vm, 0u);
+    static uint32_t s_pvm_sym = 0u;
+    static bool s_pvm_probed = false;
+    static bool s_pvm_logged = false;
+
+    if (!s_pvm_probed) {
+        s_pvm_probed = true;
+#if defined(__arm__) && !defined(ZVP_HOST_TEST)
+        void *sym = dlsym((void *)0, "pViewManager");
+#else
+        void *sym = NULL;
+#endif
+        uint32_t addr = (uint32_t)(uintptr_t)sym;
+        if (is_valid_ptr(addr)) {
+            s_pvm_sym = addr;
         }
     }
-    return is_valid_ptr(vm) ? vm : 0u;
+
+    uint32_t vm = s_pvm_sym ? rd32(s_pvm_sym, 0u) : 0u;
+    if (!is_valid_ptr(vm)) {
+        const uint32_t ptr_offs[2] = { MTF_OFF_VIEW_MGR_PTR, MTF_OFF_VIEW_MGR_PTR_202 };
+        const uint32_t got_offs[2] = { MTF_OFF_VIEW_MGR_GOT, MTF_OFF_VIEW_MGR_GOT_202 };
+        for (int i = 0; i < 2 && !is_valid_ptr(vm); i++) {
+            vm = rd32(s_mtf.lib_base + ptr_offs[i], 0u);
+            if (!is_valid_ptr(vm)) {
+                uint32_t got_vm = rd32(s_mtf.lib_base + got_offs[i], 0u);
+                if (is_valid_ptr(got_vm)) {
+                    vm = rd32(got_vm, 0u);
+                }
+            }
+        }
+    }
+
+    if (is_valid_ptr(vm)) {
+        if (!s_pvm_logged) {
+            s_pvm_logged = true;
+            mtf_diagf("[mtf] pViewManager resolved: sym=0x%x vm=0x%x cnt=%d",
+                      (unsigned)s_pvm_sym, (unsigned)vm, (int)rd32(vm, 0u));
+        }
+        return vm;
+    }
+    return 0u;
 }
 
-static uint32_t find_setting_menu_view(uint32_t menu)
+static uint32_t match_view_vtv(uint32_t vwrap, uint32_t target_vtv)
 {
-    uint32_t vid = rd32(menu, 0x14Cu);
+    if (!is_valid_ptr(vwrap)) {
+        return 0u;
+    }
+    if (rd32(vwrap, 0u) == target_vtv) {
+        return vwrap;
+    }
+    uint32_t inner = rd32(vwrap, 0x18u);
+    if (is_valid_ptr(inner) && rd32(inner, 0u) == target_vtv) {
+        return inner;
+    }
+    return 0u;
+}
+
+static uint32_t scan_vm_entry_array(uint32_t arr, int cnt, uint32_t target_vtv, uint32_t opt_vid)
+{
+    if (!is_valid_ptr(arr) || cnt <= 0 || cnt > 128) {
+        return 0u;
+    }
+    for (int i = cnt - 1; i >= 0; i--) {
+        uint32_t ent = arr + (uint32_t)i * 16u;
+        uint32_t vwrap = rd32(ent, 4u);
+        if (!is_valid_ptr(vwrap)) {
+            continue;
+        }
+        if (opt_vid && rd32(ent, 8u) != opt_vid) {
+            continue;
+        }
+        uint32_t matched = match_view_vtv(vwrap, target_vtv);
+        if (matched) {
+            return matched;
+        }
+    }
+    return 0u;
+}
+
+static void log_vm_snapshot(const char *tag, uint32_t expected_vtv)
+{
     uint32_t vm = get_view_mgr();
-    if (!vm) {
+    int cnt = vm ? (int)rd32(vm, 0u) : -1;
+    uint32_t entries = vm ? rd32(vm, 0x20u) : 0u;
+    uint32_t stack = vm ? rd32(vm, 0x24u) : 0u;
+    mtf_diagf("[mtf] vm_snap[%s] lib=0x%x view2=0x%x vm=0x%x cnt=%d ent=0x%x stk=0x%x exp=0x%x",
+              tag, (unsigned)s_mtf.lib_base, (unsigned)s_mtf.view2_base,
+              (unsigned)vm, cnt, (unsigned)entries, (unsigned)stack, (unsigned)expected_vtv);
+    if (!vm || cnt <= 0 || cnt > 128) {
+        return;
+    }
+    int logged = 0;
+    for (int i = cnt - 1; i >= 0 && logged < 6; i--) {
+        uint32_t ew = is_valid_ptr(entries) ? rd32(entries + (uint32_t)i * 16u, 4u) : 0u;
+        uint32_t evid = is_valid_ptr(entries) ? rd32(entries + (uint32_t)i * 16u, 8u) : 0u;
+        uint32_t sw = is_valid_ptr(stack) ? rd32(stack + (uint32_t)i * 16u, 4u) : 0u;
+        uint32_t svid = is_valid_ptr(stack) ? rd32(stack + (uint32_t)i * 16u, 8u) : 0u;
+        if (!is_valid_ptr(ew) && !is_valid_ptr(sw)) {
+            continue;
+        }
+        uint32_t evtv = is_valid_ptr(ew) ? rd32(ew, 0u) : 0u;
+        uint32_t einner = is_valid_ptr(ew) ? rd32(ew, 0x18u) : 0u;
+        uint32_t eivtv = is_valid_ptr(einner) ? rd32(einner, 0u) : 0u;
+        uint32_t svtv = is_valid_ptr(sw) ? rd32(sw, 0u) : 0u;
+        uint32_t sinner = is_valid_ptr(sw) ? rd32(sw, 0x18u) : 0u;
+        uint32_t sivtv = is_valid_ptr(sinner) ? rd32(sinner, 0u) : 0u;
+        mtf_diagf("[mtf]  slot[%d]: e=(w=0x%x v=0x%x id=0x%x in=0x%x iv=0x%x) s=(w=0x%x v=0x%x id=0x%x in=0x%x iv=0x%x)",
+                  i, (unsigned)ew, (unsigned)evtv, (unsigned)evid, (unsigned)einner, (unsigned)eivtv,
+                  (unsigned)sw, (unsigned)svtv, (unsigned)svid, (unsigned)sinner, (unsigned)sivtv);
+        logged++;
+    }
+    uint32_t layer_mgr = rd32(vm, 0x14u);
+    uint32_t layers_arr = rd32(vm, 0x68u);
+    int num_layers = is_valid_ptr(layer_mgr) ? (int)rd32(layer_mgr, 0u) : 0;
+    if (num_layers > 0 && num_layers <= 64 && is_valid_ptr(layers_arr)) {
+        for (int l = num_layers - 1; l >= 0; l--) {
+            uint32_t lnode = rd32(layers_arr, (uint32_t)l * 4u);
+            if (!is_valid_ptr(lnode)) {
+                continue;
+            }
+            int cur_idx = (int)rd32(lnode, 0u);
+            if (cur_idx < 0 || cur_idx >= cnt) {
+                continue;
+            }
+            uint32_t lw = is_valid_ptr(entries) ? rd32(entries + (uint32_t)cur_idx * 16u, 4u) : 0u;
+            uint32_t lv = is_valid_ptr(lw) ? rd32(lw, 0u) : 0u;
+            uint32_t lin = is_valid_ptr(lw) ? rd32(lw, 0x18u) : 0u;
+            uint32_t liv = is_valid_ptr(lin) ? rd32(lin, 0u) : 0u;
+            uint32_t lst = is_valid_ptr(lw) ? rd32(lw, 4u) : 0u;
+            uint32_t list_st = is_valid_ptr(lin) ? rd32(lin, 4u) : 0u;
+            mtf_diagf("[mtf]  layer[%d]->slot[%d]: w=0x%x v=0x%x st=%u in=0x%x iv=0x%x ist=%u",
+                      l, cur_idx, (unsigned)lw, (unsigned)lv, (unsigned)lst,
+                      (unsigned)lin, (unsigned)liv, (unsigned)list_st);
+        }
+    }
+}
+
+static uint32_t find_active_view_by_vtv(uint32_t target_vtv, uint32_t opt_vid)
+{
+    uint32_t vm = get_view_mgr();
+    if (!vm || !target_vtv) {
         return 0u;
     }
     int cnt = (int)rd32(vm, 0u);
     if (cnt <= 0 || cnt > 128) {
         return 0u;
     }
-    uint32_t vtv = s_mtf.view2_base + MTF_OFF_VTV_SET_MENU;
 
-    uint32_t views_arr = rd32(vm, 4u);
-    if (is_valid_ptr(views_arr)) {
-        for (int i = 0; i < cnt; i++) {
-            uint32_t vwrap = rd32(views_arr, (uint32_t)i * 4u);
-            if (is_valid_ptr(vwrap)) {
-                if (rd32(vwrap, 0u) == vtv) {
-                    return vwrap;
-                }
-                uint32_t inner = rd32(vwrap, 0x18u);
-                if (is_valid_ptr(inner) && rd32(inner, 0u) == vtv) {
-                    return inner;
-                }
-            }
-        }
-    }
-
+    uint32_t stack = rd32(vm, 0x24u);
     uint32_t entries = rd32(vm, 0x20u);
-    if (is_valid_ptr(entries)) {
-        for (int i = 0; i < cnt; i++) {
-            uint32_t ent = entries + (uint32_t)i * 16u;
-            uint32_t vwrap = rd32(ent, 4u);
-            if (!is_valid_ptr(vwrap) || (vid && rd32(ent, 8u) != vid)) {
-                continue;
-            }
-            if (rd32(vwrap, 0u) == vtv) {
-                return vwrap;
-            }
-            uint32_t inner = rd32(vwrap, 0x18u);
-            if (is_valid_ptr(inner) && rd32(inner, 0u) == vtv) {
-                return inner;
-            }
-            return vwrap;
+    uint32_t hit = scan_vm_entry_array(stack, cnt, target_vtv, opt_vid);
+    if (hit) {
+        return hit;
+    }
+    hit = scan_vm_entry_array(entries, cnt, target_vtv, opt_vid);
+    if (hit) {
+        return hit;
+    }
+    /* 若 opt_vid 未匹配到（如子界面/多视图 VID 差异），回退到仅按目标虚表精确匹配 */
+    if (opt_vid != 0u) {
+        hit = scan_vm_entry_array(stack, cnt, target_vtv, 0u);
+        if (hit) {
+            return hit;
+        }
+        hit = scan_vm_entry_array(entries, cnt, target_vtv, 0u);
+        if (hit) {
+            return hit;
         }
     }
     return 0u;
+}
+
+static uint32_t find_setting_menu_view(uint32_t menu)
+{
+    uint32_t vid = rd32(menu, 0x14Cu);
+    return find_active_view_by_vtv(s_mtf.view2_base + MTF_OFF_VTV_SET_MENU, vid);
+}
+
+static uint32_t get_topmost_pb_view(uint32_t target_vtv)
+{
+    uint32_t vm = get_view_mgr();
+    if (!vm || !target_vtv) {
+        return 0u;
+    }
+    int cnt = (int)rd32(vm, 0u);
+    uint32_t entries = rd32(vm, 0x20u);
+    uint32_t layer_mgr = rd32(vm, 0x14u);
+    uint32_t layers_arr = rd32(vm, 0x68u);
+    int num_layers = is_valid_ptr(layer_mgr) ? (int)rd32(layer_mgr, 0u) : 0;
+    if (cnt <= 0 || cnt > 128 || !is_valid_ptr(entries) ||
+        num_layers <= 0 || num_layers > 64 || !is_valid_ptr(layers_arr)) {
+        return 0u;
+    }
+
+    uint32_t set_vtv = s_mtf.view2_base + MTF_OFF_VTV_SET_MENU;
+    uint32_t zoom_vtv = s_mtf.view2_base + MTF_OFF_VTV_ZOOM_PB;
+    /* 从 ViewManager 真实图层数组 [vm+0x68] 由顶层向下扫描 cur_entry_idx，绝不命中后台残留 View */
+    for (int l = num_layers - 1; l >= 0; l--) {
+        uint32_t lnode = rd32(layers_arr, (uint32_t)l * 4u);
+        if (!is_valid_ptr(lnode)) {
+            continue;
+        }
+        int cur_idx = (int)rd32(lnode, 0u);
+        if (cur_idx < 0 || cur_idx >= cnt) {
+            continue;
+        }
+        uint32_t vwrap = rd32(entries + (uint32_t)cur_idx * 16u, 4u);
+        if (!is_valid_ptr(vwrap)) {
+            continue;
+        }
+        uint32_t sm_hit = match_view_vtv(vwrap, set_vtv);
+        if (sm_hit && rd32(sm_hit, 4u) != 0u) {
+            return 0u;
+        }
+        if (target_vtv != zoom_vtv && match_view_vtv(vwrap, zoom_vtv)) {
+            return 0u;
+        }
+        uint32_t matched = match_view_vtv(vwrap, target_vtv);
+        if (matched) {
+            return matched;
+        }
+    }
+    return 0u;
+}
+
+static bool is_caution_node(uint32_t node, uint32_t caution_base)
+{
+    if (!is_valid_ptr(node) || !caution_base) {
+        return false;
+    }
+    uint32_t vptr = rd32(node, 0u);
+    if (!is_valid_ptr(vptr)) {
+        return false;
+    }
+    /* 允许 CautionConfig.so 内所有 CmnViewSettingNode 派生类虚表 */
+    return vptr >= caution_base && vptr < (caution_base + 0x01800000u);
+}
+
+static int node_get_selectable_count(uint32_t node)
+{
+    uint32_t vptr = rd32(node, 0u);
+    uint32_t fn = rd32(vptr, MTF_VT_NODE_GET_CNT);
+    if (fn < 0x00010000u) {
+        return -1;
+    }
+    int (*get_cnt)(uint32_t, int *) = (int (*)(uint32_t, int *))(uintptr_t)fn;
+    int cnt = 0;
+    if (get_cnt(node, &cnt) != 1 || cnt < 0) {
+        return -1;
+    }
+    return cnt;
+}
+
+static int node_get_selected_srnum(uint32_t node)
+{
+    uint32_t vptr = rd32(node, 0u);
+    uint32_t fn = rd32(vptr, MTF_VT_NODE_GET_SRSEL);
+    if (fn < 0x00010000u) {
+        return 0;
+    }
+    int (*get_sel)(uint32_t, int *) = (int (*)(uint32_t, int *))(uintptr_t)fn;
+    int sel = 0;
+    if (get_sel(node, &sel) != 1 || sel < 1) {
+        return 0;
+    }
+    return sel;
+}
+
+static uint32_t node_get_sub_by_srnum(uint32_t node, int srnum, uint32_t caution_base)
+{
+    uint32_t vptr = rd32(node, 0u);
+    uint32_t fn = rd32(vptr, MTF_VT_NODE_GET_SRSUB);
+    if (fn < 0x00010000u) {
+        return 0u;
+    }
+    int (*get_sub)(uint32_t, int, uint32_t *) =
+        (int (*)(uint32_t, int, uint32_t *))(uintptr_t)fn;
+    uint32_t child = 0u;
+    if (get_sub(node, srnum, &child) != 1 || !is_caution_node(child, caution_base)) {
+        return 0u;
+    }
+    return child;
+}
+
+static bool node_set_selected_srnum(uint32_t node, int srnum)
+{
+    uint32_t vptr = rd32(node, 0u);
+    uint32_t fn = rd32(vptr, MTF_VT_NODE_SET_SRSEL);
+    if (fn < 0x00010000u) {
+        return false;
+    }
+    int (*set_sel)(uint32_t, int) = (int (*)(uint32_t, int))(uintptr_t)fn;
+    return set_sel(node, srnum) == 1;
+}
+
+static void switch_setting_tab(uint32_t menu, uint32_t sm_view, uint32_t root, int target_tab_1b)
+{
+    uint32_t view = s_mtf.view2_base;
+    if (sm_view) {
+        void (*sm_set_sel)(uint32_t, uint32_t, uint32_t, uint32_t) =
+            (void (*)(uint32_t, uint32_t, uint32_t, uint32_t))(uintptr_t)(view + MTF_OFF_SM_SET_SEL);
+        void (*sm_refresh)(uint32_t, uint32_t) =
+            (void (*)(uint32_t, uint32_t))(uintptr_t)(view + MTF_OFF_SM_REFRESH);
+        void (*view_draw)(uint32_t) =
+            (void (*)(uint32_t))(uintptr_t)(view + MTF_OFF_VIEW_DRAW);
+
+        mtf_diagf("[mtf] tab_switch sm=0x%x target=%d", (unsigned)sm_view, target_tab_1b);
+        /* 触发 ViewSettingMenu 完整切换链，确保播放/网络 Tab 模型(0x22)加载显字 */
+        sm_set_sel(sm_view, (uint32_t)target_tab_1b, 1u, 0u);
+        wr32(menu, 0x1F8u, 0u);
+        wr32(menu, 0x1FCu, 0u);
+        sm_refresh(sm_view, 1u);
+        view_draw(sm_view);
+        return;
+    }
+
+    log_vm_snapshot("tab_no_sm", view + MTF_OFF_VTV_SET_MENU);
+    if (node_set_selected_srnum(root, target_tab_1b)) {
+        wr32(menu, 0x1F8u, 0u);
+        wr32(menu, 0x1FCu, 0u);
+        sync_refresh_menu(menu);
+    }
 }
 
 static void handle_popup_touch(uint32_t menu, int16_t x, int16_t y, int dx, int dy, bool has_press)
@@ -330,11 +728,14 @@ static void handle_popup_touch(uint32_t menu, int16_t x, int16_t y, int dx, int 
     uint32_t pnode = rd32(popup, 0x6490u);
     if (!is_valid_ptr(pnode)) {
         s_mtf.last_err = 201u;
+        zvp_logf("[mtf] popup err=201 pnode=0x%x open=%u",
+                 (unsigned)pnode, (unsigned)rd8(popup, 0x648Eu));
         return;
     }
-    uint32_t pvtv = rd32(pnode, 0u);
-    if (pvtv < caution || pvtv >= (caution + 0x01300000u)) {
+    if (!is_caution_node(pnode, caution)) {
         s_mtf.last_err = 202u;
+        zvp_logf("[mtf] popup err=202 pnode=0x%x vptr=0x%x caution=0x%x",
+                 (unsigned)pnode, (unsigned)rd32(pnode, 0u), (unsigned)caution);
         return;
     }
 
@@ -346,12 +747,10 @@ static void handle_popup_touch(uint32_t menu, int16_t x, int16_t y, int dx, int 
         (void (*)(uint32_t))(uintptr_t)(view + MTF_OFF_POPUP_PREV);
     void (*popup_down)(uint32_t) =
         (void (*)(uint32_t))(uintptr_t)(view + MTF_OFF_POPUP_NEXT);
-    int (*set_node_index)(uint32_t, unsigned) =
-        (int (*)(uint32_t, unsigned))(uintptr_t)(caution + MTF_OFF_SET_INDEX);
 
-    unsigned total = rd32(pnode, 8u);
+    int total = node_get_selectable_count(pnode);
     unsigned vis_cnt = rd8(popup, 0x6480u);
-    if (total < 1u || total > 128u || vis_cnt < 1u || vis_cnt > MTF_MAX_ROWS) {
+    if (total < 1 || total > 128 || vis_cnt < 1u || vis_cnt > MTF_MAX_ROWS) {
         s_mtf.last_err = 203u;
         return;
     }
@@ -371,14 +770,14 @@ static void handle_popup_touch(uint32_t menu, int16_t x, int16_t y, int dx, int 
     unsigned top = rd8(popup, 0x648Cu);
     struct mtf_point pt = { (float)x, (float)y };
     for (unsigned r = 0u; r < vis_cnt; r++) {
-        unsigned opt = top + r + 1u;
+        int opt = (int)(top + r + 1u);
         if (opt > total) {
             break;
         }
         if (is_hit(popup + 0x1070u + r * 0x398u, &pt) ||
             is_hit(popup + 0x36A8u + r * 0x220u, &pt)) {
             wr32(menu, 0x1FCu, top + r);
-            (void)set_node_index(pnode, opt);
+            (void)node_set_selected_srnum(pnode, opt);
             close_popup(menu);
             s_mtf.last_action = ZVP_MTF_ACT_POPUP_SELECT;
             s_mtf.events_handled++;
@@ -398,7 +797,7 @@ static void handle_popup_touch(uint32_t menu, int16_t x, int16_t y, int dx, int 
     s_mtf.last_err = 204u;
 }
 
-static void handle_menu_touch(void *system_ptr, uint32_t mouse)
+static bool handle_menu_touch(void *system_ptr, uint32_t mouse)
 {
     refresh_dynamic_bases();
     uint32_t lib = s_mtf.lib_base;
@@ -406,7 +805,7 @@ static void handle_menu_touch(void *system_ptr, uint32_t mouse)
     uint32_t caution = s_mtf.caution_base;
     if (!lib || !view || !caution) {
         s_mtf.last_err = 90u;
-        return;
+        return false;
     }
 
     int16_t x = 0, y = 0;
@@ -418,11 +817,10 @@ static void handle_menu_touch(void *system_ptr, uint32_t mouse)
     bool has_press = s_mtf.press_valid;
     int dx = (int)x - (int)s_mtf.press_x;
     int dy = (int)y - (int)s_mtf.press_y;
-    s_mtf.press_valid = false;
 
     if (x == 32767 || y == 32767) {
         s_mtf.last_err = 99u;
-        return;
+        return false;
     }
 
     uint32_t expected_vtv = view + MTF_OFF_VTV_PAS_TAB;
@@ -430,198 +828,204 @@ static void handle_menu_touch(void *system_ptr, uint32_t mouse)
     uint32_t (*lookup)(uint32_t, uint32_t, uint32_t, uint32_t *) =
         (uint32_t (*)(uint32_t, uint32_t, uint32_t, uint32_t *))(uintptr_t)(lib + MTF_OFF_LOOKUP);
     uint32_t menu = lookup(0xAADCA2C7u, 0xDFDC8DDDu, 0xA056F604u, &err);
-    if (!err && is_valid_ptr(menu)) {
-        s_mtf.cached_menu = menu;
-    } else {
-        uint32_t cached = s_mtf.cached_menu;
-        if (is_valid_ptr(cached) && rd32(cached, 0u) == expected_vtv && rd32(cached, 0x1Cu) == cached) {
-            menu = cached;
-        } else {
-            s_mtf.last_err = 101u;
-            return;
-        }
+    if (err || !is_valid_ptr(menu)) {
+        s_mtf.last_err = 101u;
+        return false;
     }
 
     if (rd32(menu, 0u) != expected_vtv || rd32(menu, 0x1Cu) != menu) {
         s_mtf.last_err = 103u;
-        return;
+        return false;
     }
 
     int (*inherited_mode)(uint32_t) =
         (int (*)(uint32_t))(uintptr_t)(lib + MTF_OFF_INHERITED);
     if (rd8(menu, 0x21u) != 2u || inherited_mode(menu) > 2) {
         s_mtf.last_err = 105u;
-        return;
+        return false;
     }
 
     uint32_t m_state = rd32(menu, 0x1E0u);
     uint8_t popup_open_byte = rd8(menu + 0xFB20u, 0x648Eu);
     if (m_state == 3u || popup_open_byte != 0u) {
         handle_popup_touch(menu, x, y, dx, dy, has_press);
-        return;
+        return true;
     }
     if (m_state != 2u) {
         s_mtf.last_err = 107u;
-        return;
+        zvp_logf("[mtf] menu err=107 m_state=%u pop=%u pt=(%d,%d)",
+                 (unsigned)m_state, (unsigned)popup_open_byte, (int)x, (int)y);
+        return false;
+    }
+
+    uint32_t sm_view = find_setting_menu_view(menu);
+    if (sm_view && rd32(sm_view, 4u) != 1u) {
+        /* 处于三级新页面等非主菜单列表状态时放行，避免误拦截隐藏的 PAS_MenuListTab */
+        return false;
     }
 
     uint32_t root = rd32(menu, 0x186ACu);
-    uint32_t expected_node = caution + MTF_OFF_VTV_NODE;
-    if (!is_valid_ptr(root) || rd32(root, 0u) != expected_node) {
+    if (!is_caution_node(root, caution)) {
         s_mtf.last_err = 108u;
-        return;
+        zvp_logf("[mtf] menu err=108 root=0x%x vptr=0x%x caution=0x%x",
+                 (unsigned)root, is_valid_ptr(root) ? (unsigned)rd32(root, 0u) : 0u, (unsigned)caution);
+        return true;
     }
 
-    int (*selected_index)(uint32_t, unsigned *) =
-        (int (*)(uint32_t, unsigned *))(uintptr_t)(caution + MTF_OFF_SEL_INDEX);
-    int (*indexed_child)(uint32_t, unsigned, uint32_t *) =
-        (int (*)(uint32_t, unsigned, uint32_t *))(uintptr_t)(caution + MTF_OFF_IDX_CHILD);
-    int (*set_selected_index)(uint32_t, unsigned) =
-        (int (*)(uint32_t, unsigned))(uintptr_t)(caution + MTF_OFF_SET_INDEX);
     int (*is_hit)(uint32_t, const struct mtf_point *) =
         (int (*)(uint32_t, const struct mtf_point *))(uintptr_t)(lib + MTF_OFF_IS_HIT);
-    int (*enter_selected)(uint32_t, uint32_t) =
-        (int (*)(uint32_t, uint32_t))(uintptr_t)(view + MTF_OFF_ENTER);
 
-    unsigned tabs = rd32(root, 8u), tab_sel = 0u;
-    if (tabs < 1u || tabs > MTF_MAX_TABS ||
-        selected_index(root, &tab_sel) != 1 || tab_sel < 1u || tab_sel > tabs) {
+    int tabs = node_get_selectable_count(root);
+    int tab_sel = node_get_selected_srnum(root);
+    if (tabs < 1 || tabs > (int)MTF_MAX_TABS || tab_sel < 1 || tab_sel > tabs) {
         s_mtf.last_err = 112u;
-        return;
+        zvp_logf("[mtf] menu err=112 tabs=%d tab_sel=%d", tabs, tab_sel);
+        return true;
     }
 
     struct mtf_point pt = { (float)x, (float)y };
     zvp_mtf_gesture_t swipe = zvp_menu_touch_classify_main_swipe(dx, dy, has_press);
-    uint32_t sm_view = find_setting_menu_view(menu);
 
     /* 1. 顶部标签切换（非滑动时） */
     if (swipe == ZVP_MTF_GESTURE_TAP) {
-        for (unsigned i = 0u; i < tabs; i++) {
-            if (is_hit(menu + 0x0B9Cu + i * 0x220u, &pt)) {
-                if (i + 1u != tab_sel && set_selected_index(root, i + 1u) == 1) {
-                    sync_refresh_menu(menu);
+        for (int i = 0; i < tabs; i++) {
+            if (is_hit(menu + 0x0B9Cu + (uint32_t)i * 0x220u, &pt)) {
+                if (i + 1 != tab_sel) {
+                    switch_setting_tab(menu, sm_view, root, i + 1);
                 }
                 s_mtf.last_action = ZVP_MTF_ACT_TAB;
                 s_mtf.events_handled++;
-                return;
+                return true;
             }
         }
     }
 
-    uint32_t tab_node = 0u;
-    if (indexed_child(root, tab_sel, &tab_node) != 1 || !is_valid_ptr(tab_node) ||
-        rd32(tab_node, 0u) != expected_node) {
+    uint32_t tab_node = node_get_sub_by_srnum(root, tab_sel, caution);
+    if (!tab_node) {
         s_mtf.last_err = 115u;
-        return;
+        zvp_logf("[mtf] menu err=115 tab_sel=%d", tab_sel);
+        return true;
     }
 
-    unsigned pages = rd32(tab_node, 8u), page_sel = 0u;
-    uint32_t page_node = 0u;
-    if (pages < 1u || pages > MTF_MAX_PAGES ||
-        selected_index(tab_node, &page_sel) != 1 || page_sel < 1u || page_sel > pages ||
-        indexed_child(tab_node, page_sel, &page_node) != 1 || !is_valid_ptr(page_node) ||
-        rd32(page_node, 0u) != expected_node) {
+    int pages = node_get_selectable_count(tab_node);
+    int page_sel = node_get_selected_srnum(tab_node);
+    uint32_t page_node = node_get_sub_by_srnum(tab_node, page_sel, caution);
+    if (pages < 1 || pages > (int)MTF_MAX_PAGES || page_sel < 1 || page_sel > pages || !page_node) {
         s_mtf.last_err = 116u;
-        return;
+        zvp_logf("[mtf] menu err=116 tab=%d pages=%d page_sel=%d page_node=0x%x",
+                 tab_sel, pages, page_sel, (unsigned)page_node);
+        return true;
     }
 
-    unsigned rows = rd32(page_node, 8u), row_sel = 0u;
-    if (rows > MTF_MAX_ROWS) {
+    /* 以原厂 getCountSelectable 读取可选项数并钳制到屏幕最多 6 个可见行槽位（兼容第4页 rows=7） */
+    int rows = node_get_selectable_count(page_node);
+    int vis_rows = zvp_menu_touch_visible_rows(rows);
+    if (vis_rows < 0) {
         s_mtf.last_err = 117u;
-        return;
+        zvp_logf("[mtf] menu err=117 tab=%d page=%d rows=%d", tab_sel, page_sel, rows);
+        return true;
     }
-    if (selected_index(page_node, &row_sel) != 1 || row_sel < 1u || row_sel > rows) {
-        row_sel = 0u;
+    int row_sel = node_get_selected_srnum(page_node);
+    if (row_sel > rows) {
+        row_sel = 0;
     }
-    if (row_sel > 0u && rd32(menu, 0x1F8u) != row_sel - 1u) {
-        wr32(menu, 0x1F8u, row_sel - 1u);
+    if (row_sel > 0 && row_sel <= vis_rows && rd32(menu, 0x1F8u) != (uint32_t)(row_sel - 1)) {
+        wr32(menu, 0x1F8u, (uint32_t)(row_sel - 1));
+    }
+    if (tab_sel == 1 && page_sel == 4) {
+        mtf_diagf("[mtf] p4 dbg: pt=(%d,%d) swipe=%d pages=%d rows=%d vis=%d rsel=%d sm=0x%x",
+                  (int)x, (int)y, (int)swipe, pages, rows, vis_rows, row_sel, (unsigned)sm_view);
     }
 
-    /* 2. 左右滑动翻页 */
+    /* 2. 左右滑动翻页（跨 Tab 时同步激活目标 Tab 模型与文本） */
     if (swipe == ZVP_MTF_GESTURE_SWIPE_LEFT || swipe == ZVP_MTF_GESTURE_SWIPE_RIGHT) {
         if (swipe == ZVP_MTF_GESTURE_SWIPE_LEFT) {
             if (page_sel < pages) {
-                (void)set_selected_index(tab_node, page_sel + 1u);
+                (void)node_set_selected_srnum(tab_node, page_sel + 1);
+                sync_refresh_menu(menu);
             } else {
-                (void)set_selected_index(root, (tab_sel < tabs) ? (tab_sel + 1u) : 1u);
+                int next_tab = (tab_sel < tabs) ? (tab_sel + 1) : 1;
+                switch_setting_tab(menu, sm_view, root, next_tab);
             }
         } else {
-            if (page_sel > 1u) {
-                (void)set_selected_index(tab_node, page_sel - 1u);
+            if (page_sel > 1) {
+                (void)node_set_selected_srnum(tab_node, page_sel - 1);
+                sync_refresh_menu(menu);
             } else {
-                (void)set_selected_index(root, (tab_sel > 1u) ? (tab_sel - 1u) : tabs);
+                int prev_tab = (tab_sel > 1) ? (tab_sel - 1) : tabs;
+                switch_setting_tab(menu, sm_view, root, prev_tab);
             }
         }
-        sync_refresh_menu(menu);
         s_mtf.last_action = ZVP_MTF_ACT_SWIPE_PAGE;
         s_mtf.events_handled++;
-        return;
+        return true;
     }
 
     /* 3. 页码点点击跳转 */
-    for (unsigned p = 0u; p < pages; p++) {
-        if (is_hit(menu + 0x166B4u + p * 0x220u, &pt)) {
-            if (p + 1u != page_sel && set_selected_index(tab_node, p + 1u) == 1) {
+    for (int p = 0; p < pages; p++) {
+        if (is_hit(menu + 0x166B4u + (uint32_t)p * 0x220u, &pt)) {
+            if (p + 1 != page_sel && node_set_selected_srnum(tab_node, p + 1)) {
                 sync_refresh_menu(menu);
             }
             s_mtf.last_action = ZVP_MTF_ACT_PAGE;
             s_mtf.events_handled++;
-            return;
+            return true;
         }
     }
 
-    /* 4. 菜单行点选（未选行=高亮，已高亮行=打开二级或触发设置） */
-    for (unsigned r = 0u; r < rows; r++) {
-        if (is_hit(menu + 0x9350u + r * 0x1118u, &pt)) {
-            if (r + 1u != row_sel) {
-                if (set_selected_index(page_node, r + 1u) == 1) {
-                    wr32(menu, 0x1F8u, r);
-                    wr32(menu, 0x1FCu, r);
+    /* 4. 菜单行点选（未选行=高亮，已高亮行=通过 ViewSettingMenu 完整进入二级/三级或触发设置） */
+    for (int r = 0; r < vis_rows; r++) {
+        if (is_hit(menu + 0x9350u + (uint32_t)r * 0x1118u, &pt)) {
+            if (r + 1 != row_sel) {
+                if (node_set_selected_srnum(page_node, r + 1)) {
+                    wr32(menu, 0x1F8u, (uint32_t)r);
+                    wr32(menu, 0x1FCu, (uint32_t)r);
                     wr8(menu, 0x1D8u, 0u);
-                    if (sm_view) {
-                        wr32(sm_view, 0x164u, 2u);
-                        wr32(sm_view, 0x174u, r);
-                    }
                     sync_refresh_menu(menu);
                 }
                 s_mtf.last_action = ZVP_MTF_ACT_ROW_SELECT;
                 s_mtf.events_handled++;
             } else {
-                uint32_t leaf = 0u;
-                int is_popup = 0;
-                if (indexed_child(page_node, r + 1u, &leaf) == 1 && is_valid_ptr(leaf)) {
-                    int (*get_selectable)(uint32_t, int *) =
-                        (int (*)(uint32_t, int *))(uintptr_t)rd32(rd32(leaf, 0u), 0x10u);
-                    int sel_count = 0;
-                    if (get_selectable && get_selectable(leaf, &sel_count) == 1 && sel_count > 0) {
-                        is_popup = 1;
-                    }
-                }
-                (void)set_selected_index(page_node, r + 1u);
-                wr32(menu, 0x1F8u, r);
-                wr32(menu, 0x1FCu, r);
+                uint32_t leaf = node_get_sub_by_srnum(page_node, r + 1, caution);
+                int is_popup = (leaf && node_get_selectable_count(leaf) > 0) ? 1 : 0;
+                uint32_t prev_sm_st = sm_view ? rd32(sm_view, 4u) : 0u;
+                uint32_t prev_sm_mode = sm_view ? rd32(sm_view, 0x164u) : 0u;
+                (void)node_set_selected_srnum(page_node, r + 1);
+                wr32(menu, 0x1F8u, (uint32_t)r);
+                wr32(menu, 0x1FCu, (uint32_t)r);
                 wr8(menu, 0x1D8u, 0u);
-                if (sm_view) {
-                    wr32(sm_view, 0x164u, 2u);
-                    wr32(sm_view, 0x174u, r);
-                }
-                if (is_popup) {
-                    (void)enter_selected(menu, leaf);
-                } else if (sm_view) {
-                    void (*action)(uint32_t, int) =
+                sync_refresh_menu(menu);
+                if (sm_view && prev_sm_mode == 2u) {
+                    /* 已处于二级弹框模式时按原厂确认并关闭弹框 */
+                    void (*sm_action)(uint32_t, int) =
                         (void (*)(uint32_t, int))(uintptr_t)(view + MTF_OFF_ACTION_DISP);
-                    action(sm_view, 11);
+                    sm_action(sm_view, 131);
                 } else {
+                    /* 保持 sm+0x164=1，投递原厂确认键事件由状态机自动分流 Level2Popup(act=1) 与三级新页(act=130->st=5->act=97) */
                     push_key_click(MTF_EVT_KEY_ENTER);
                 }
+                mtf_diagf("[mtf] row_enter tab=%d page=%d r=%d leaf=0x%x pop=%d sm=0x%x st=%u m164=%u->%u",
+                          tab_sel, page_sel, r, (unsigned)leaf, is_popup, (unsigned)sm_view,
+                          (unsigned)prev_sm_st, (unsigned)prev_sm_mode,
+                          sm_view ? (unsigned)rd32(sm_view, 0x164u) : 0u);
                 s_mtf.last_action = ZVP_MTF_ACT_ROW_ENTER;
                 s_mtf.events_handled++;
             }
-            return;
+            return true;
         }
     }
 
+    int hit_any = -1;
+    for (int w = 0; w < (int)MTF_MAX_ROWS; w++) {
+        if (is_hit(menu + 0x9350u + (uint32_t)w * 0x1118u, &pt)) {
+            hit_any = w;
+            break;
+        }
+    }
     s_mtf.last_err = 199u;
+    zvp_logf("[mtf] menu err=199 tab=%d page=%d rows=%d rsel=%d pt=(%d,%d) hit_w=%d",
+             tab_sel, page_sel, rows, row_sel, (int)x, (int)y, hit_any);
+    return true;
 }
 
 static uint32_t find_fn_menu_view(void)
@@ -784,6 +1188,210 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
     s_mtf.events_handled++;
 }
 
+static uint64_t mtf_now_ms(void)
+{
+    struct timespec ts;
+    memset(&ts, 0, sizeof(ts));
+#ifdef SYS_clock_gettime
+    if (syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, &ts) == 0) {
+        return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+    }
+#endif
+    return 0u;
+}
+
+static bool read_msg_xy(const void *message, int16_t *out_x, int16_t *out_y)
+{
+    if (!message || !out_x || !out_y) {
+        return false;
+    }
+    const uint8_t *m = (const uint8_t *)message;
+    int16_t x = 0, y = 0;
+    memcpy(&x, m + 22u, sizeof(x));
+    memcpy(&y, m + 24u, sizeof(y));
+    if (x == 32767 || y == 32767) {
+        return false;
+    }
+    *out_x = x;
+    *out_y = y;
+    return true;
+}
+
+static void handle_playback_move(const void *message)
+{
+    refresh_dynamic_bases();
+    uint32_t view2 = s_mtf.view2_base;
+    if (!s_mtf.lib_base || !view2) {
+        return;
+    }
+    int16_t x = 0, y = 0;
+    if (!read_msg_xy(message, &x, &y)) {
+        return;
+    }
+    if (s_mtf.press_valid) {
+        int tr_x = iabs_val((int)x - (int)s_mtf.press_x);
+        int tr_y = iabs_val((int)y - (int)s_mtf.press_y);
+        int tr = (tr_x > tr_y) ? tr_x : tr_y;
+        if (tr > s_mtf.pb_max_travel) {
+            s_mtf.pb_max_travel = tr;
+        }
+    }
+
+    int (*get_fn_active)(void) =
+        (int (*)(void))(uintptr_t)(view2 + MTF_OFF_FN_EXISTENCE);
+    if (get_fn_active && get_fn_active()) {
+        return;
+    }
+
+    uint32_t zoom_view = get_topmost_pb_view(view2 + MTF_OFF_VTV_ZOOM_PB);
+    uint32_t zoom_st = zoom_view ? rd32(zoom_view, 4u) : 0u;
+    if (!zoom_view || (zoom_st != 3u && zoom_st != 4u) || !s_mtf.press_valid) {
+        return;
+    }
+
+    s_mtf.pb_accum_dx += (int)x - (int)s_mtf.pb_move_last_x;
+    s_mtf.pb_accum_dy += (int)y - (int)s_mtf.pb_move_last_y;
+    s_mtf.pb_move_last_x = x;
+    s_mtf.pb_move_last_y = y;
+
+    int pan_dir = zvp_menu_touch_zoom_pan_step(&s_mtf.pb_accum_dx,
+                                               &s_mtf.pb_accum_dy,
+                                               MTF_PB_PAN_STEP_PX);
+    if (pan_dir >= 0 && pan_dir <= 3) {
+        void (*zoom_action)(uint32_t, int) =
+            (void (*)(uint32_t, int))(uintptr_t)(view2 + MTF_OFF_ZOOM_ACTION);
+        /* ViewZoomPb::slot73 act 6=UP(0), 7=DOWN(1), 8=LEFT(2), 9=RIGHT(3) */
+        zoom_action(zoom_view, 6 + pan_dir);
+        s_mtf.pb_pan_moved = true;
+        s_mtf.last_action = ZVP_MTF_ACT_PB_PAN;
+        s_mtf.events_handled++;
+    }
+}
+
+static void handle_playback_release(void *system_ptr, uint32_t mouse, const void *message)
+{
+    uint32_t lib = s_mtf.lib_base;
+    uint32_t view2 = s_mtf.view2_base;
+    if (!lib || !view2) {
+        return;
+    }
+
+    int16_t x = 0, y = 0;
+    if (!read_msg_xy(message, &x, &y)) {
+        uint32_t sys_addr = system_ptr ? (uint32_t)(uintptr_t)system_ptr : (lib + MTF_OFF_SYSTEM_ADDR);
+        void (*get_pos)(uint32_t, unsigned, int16_t *, int16_t *) =
+            (void (*)(uint32_t, unsigned, int16_t *, int16_t *))(uintptr_t)(lib + MTF_OFF_GET_POS);
+        get_pos(sys_addr, mouse, &x, &y);
+    }
+
+    bool has_press = s_mtf.press_valid;
+    int dx = has_press ? ((int)x - (int)s_mtf.press_x) : 0;
+    int dy = has_press ? ((int)y - (int)s_mtf.press_y) : 0;
+    int max_travel = s_mtf.pb_max_travel;
+    if (has_press) {
+        int rel_tr = (iabs_val(dx) > iabs_val(dy)) ? iabs_val(dx) : iabs_val(dy);
+        if (rel_tr > max_travel) {
+            max_travel = rel_tr;
+        }
+    }
+    bool pan_moved = s_mtf.pb_pan_moved;
+    s_mtf.press_valid = false;
+    s_mtf.pb_pan_moved = false;
+
+    if (x == 32767 || y == 32767) {
+        return;
+    }
+
+    uint32_t zoom_view = get_topmost_pb_view(view2 + MTF_OFF_VTV_ZOOM_PB);
+    uint64_t now_ms = mtf_now_ms();
+    uint32_t dt_ms = (now_ms >= s_mtf.pb_last_tap_ms) ? (uint32_t)(now_ms - s_mtf.pb_last_tap_ms) : 0u;
+    bool is_dtap = !pan_moved && zvp_menu_touch_is_double_tap(
+        dt_ms, x, y, s_mtf.pb_last_tap_x, s_mtf.pb_last_tap_y,
+        s_mtf.pb_last_tap_valid, max_travel);
+
+    if (zoom_view) {
+        uint32_t zoom_st = rd32(zoom_view, 4u);
+        if (pan_moved) {
+            s_mtf.pb_last_tap_valid = false;
+            return;
+        }
+        if (is_dtap) {
+            mtf_diagf("[mtf] zoom_rel: zoom=0x%x st=%u dt=1", (unsigned)zoom_view, (unsigned)zoom_st);
+            if (zoom_st == 3u || zoom_st == 4u) {
+                void (*zoom_action)(uint32_t, int) =
+                    (void (*)(uint32_t, int))(uintptr_t)(view2 + MTF_OFF_ZOOM_ACTION);
+                mtf_diagf("[mtf] pre_zoom12 zoom=0x%x st=%u", (unsigned)zoom_view, (unsigned)zoom_st);
+                zoom_action(zoom_view, 12); /* ViewZoomPb::slot73 act 12 (closeView) 安全退出放大回单图 */
+                mtf_diagf("[mtf] post_zoom12");
+                s_mtf.last_action = ZVP_MTF_ACT_PB_ZOOM_OUT;
+                s_mtf.events_handled++;
+            }
+            s_mtf.pb_last_tap_valid = false;
+            return;
+        }
+        if (max_travel <= 20) {
+            s_mtf.pb_last_tap_ms = now_ms;
+            s_mtf.pb_last_tap_x = x;
+            s_mtf.pb_last_tap_y = y;
+            s_mtf.pb_last_tap_valid = true;
+        } else {
+            s_mtf.pb_last_tap_valid = false;
+        }
+        return;
+    }
+
+    uint32_t pb_view = get_topmost_pb_view(view2 + MTF_OFF_VTV_SINGLE_PB);
+    if (!pb_view) {
+        if (has_press && (iabs_val(dx) >= 48 || is_dtap)) {
+            log_vm_snapshot("pb_miss", view2 + MTF_OFF_VTV_SINGLE_PB);
+        }
+        s_mtf.pb_last_tap_valid = false;
+        return;
+    }
+
+    uint32_t pb_st = rd32(pb_view, 4u);
+    zvp_mtf_gesture_t swipe = zvp_menu_touch_classify_pb_swipe(dx, dy, max_travel, has_press);
+    int pb_swipe_act = zvp_menu_touch_pb_swipe_action(swipe);
+    mtf_diagf("[mtf] pb_rel: p=(%d,%d) r=(%d,%d) dx=%d dy=%d tr=%d hp=%d pb=0x%x st=%u sw=%d act=%d dt=%d",
+              (int)s_mtf.press_x, (int)s_mtf.press_y, (int)x, (int)y,
+              dx, dy, max_travel, has_press ? 1 : 0, (unsigned)pb_view, (unsigned)pb_st,
+              (int)swipe, pb_swipe_act, is_dtap ? 1 : 0);
+    void (*pb_action)(uint32_t, int) =
+        (void (*)(uint32_t, int))(uintptr_t)(view2 + MTF_OFF_PB_ACTION);
+    if (pb_swipe_act > 0) {
+        if (pb_st == 3u || pb_st == 5u) {
+            pb_action(pb_view, pb_swipe_act); /* 同步执行 ViewSinglePb::slot73 act 14(下一张)/12(上一张) */
+            s_mtf.last_action = (swipe == ZVP_MTF_GESTURE_SWIPE_LEFT) ? ZVP_MTF_ACT_PB_NEXT : ZVP_MTF_ACT_PB_PREV;
+            s_mtf.events_handled++;
+        }
+        s_mtf.pb_last_tap_valid = false;
+        return;
+    }
+
+    if (is_dtap) {
+        /* 仅在 ViewSinglePb::slot70 实证支持放大与切图的主播放态 (state 3/5/8) 调用 act 23 */
+        log_vm_snapshot("pb_dtap", view2 + MTF_OFF_VTV_SINGLE_PB);
+        if (pb_st == 3u || pb_st == 5u || pb_st == 8u) {
+            mtf_diagf("[mtf] pre_act23 pb=0x%x st=%u", (unsigned)pb_view, (unsigned)pb_st);
+            pb_action(pb_view, 23);
+            mtf_diagf("[mtf] post_act23");
+            s_mtf.last_action = ZVP_MTF_ACT_PB_ZOOM_IN;
+            s_mtf.events_handled++;
+        }
+        s_mtf.pb_last_tap_valid = false;
+        return;
+    }
+
+    if (max_travel <= 20) {
+        s_mtf.pb_last_tap_ms = now_ms;
+        s_mtf.pb_last_tap_x = x;
+        s_mtf.pb_last_tap_y = y;
+        s_mtf.pb_last_tap_valid = true;
+    } else {
+        s_mtf.pb_last_tap_valid = false;
+    }
+}
+
 __attribute__((visibility("hidden")))
 uint32_t zvp_mtf_hook_press(void *system, void *message)
 {
@@ -806,7 +1414,33 @@ uint32_t zvp_mtf_hook_press(void *system, void *message)
                 s_mtf.press_x = px;
                 s_mtf.press_y = py;
                 s_mtf.press_valid = true;
+                s_mtf.pb_move_last_x = px;
+                s_mtf.pb_move_last_y = py;
+                s_mtf.pb_accum_dx = 0;
+                s_mtf.pb_accum_dy = 0;
+                s_mtf.pb_max_travel = 0;
+                s_mtf.pb_pan_moved = false;
             }
+        }
+    }
+    __sync_fetch_and_sub(&s_mtf.inflight, 1u);
+    return result;
+}
+
+__attribute__((visibility("hidden")))
+uint32_t zvp_mtf_hook_move(void *system, void *message)
+{
+    if (!s_mtf.hooks_installed) {
+        return zvp_mtf_orig_move(system, message);
+    }
+    __sync_fetch_and_add(&s_mtf.inflight, 1u);
+    uint32_t result = zvp_mtf_orig_move(system, message);
+    bool active = s_mtf.enabled &&
+                  (!s_mtf.ops.should_handle_fn || s_mtf.ops.should_handle_fn());
+    if (active && message && s_mtf.lib_base && s_mtf.view2_base) {
+        unsigned mouse = ((const uint8_t *)message)[0x14];
+        if (mouse < 4u) {
+            handle_playback_move(message);
         }
     }
     __sync_fetch_and_sub(&s_mtf.inflight, 1u);
@@ -831,8 +1465,13 @@ uint32_t zvp_mtf_hook_release(void *system, void *message)
             if (get_fn_active && get_fn_active()) {
                 handle_fn_touch(system, mouse);
             } else {
-                handle_menu_touch(system, mouse);
+                s_mtf.cached_fn_view = 0u;
+                if (!handle_menu_touch(system, mouse)) {
+                    handle_playback_release(system, mouse, message);
+                }
             }
+            s_mtf.press_valid = false;
+            s_mtf.pb_pan_moved = false;
         }
     }
     __sync_fetch_and_sub(&s_mtf.inflight, 1u);
@@ -871,49 +1510,58 @@ int zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops)
 
     uintptr_t rel_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_REL);
     uintptr_t prs_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_PRS);
+    uintptr_t mov_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_MOV);
 
-    uint8_t probe_rel[12], probe_prs[12];
+    uint8_t probe_rel[12], probe_prs[12], probe_mov[12];
     if (s_mtf.ops.read_mem(rel_addr, probe_rel, sizeof(probe_rel)) != 0 ||
-        s_mtf.ops.read_mem(prs_addr, probe_prs, sizeof(probe_prs)) != 0) {
+        s_mtf.ops.read_mem(prs_addr, probe_prs, sizeof(probe_prs)) != 0 ||
+        s_mtf.ops.read_mem(mov_addr, probe_mov, sizeof(probe_mov)) != 0) {
         zvp_logf("[mtf] 跳过安装: 读取 libObj 序言失败");
         return -1;
     }
 
     /* Fail-Closed 校验：12 字节序言不匹配绝对拒绝写入 */
     if (memcmp(probe_rel, k_orig_rel, sizeof(k_orig_rel)) != 0 ||
-        memcmp(probe_prs, k_orig_prs, sizeof(k_orig_prs)) != 0) {
-        zvp_logf("[mtf] 序言校验失配，安全跳过安装 (rel[0..3]=%02x%02x%02x%02x prs[0..3]=%02x%02x%02x%02x)",
-                 probe_rel[0], probe_rel[1], probe_rel[2], probe_rel[3],
-                 probe_prs[0], probe_prs[1], probe_prs[2], probe_prs[3]);
+        memcmp(probe_prs, k_orig_prs, sizeof(k_orig_prs)) != 0 ||
+        memcmp(probe_mov, k_orig_mov, sizeof(k_orig_mov)) != 0) {
+        zvp_logf("[mtf] 序言校验失配，安全跳过安装 (rel=%02x%02x prs=%02x%02x mov=%02x%02x)",
+                 probe_rel[0], probe_rel[1], probe_prs[0], probe_prs[1],
+                 probe_mov[0], probe_mov[1]);
         return -1;
     }
 
     uint32_t rel_resume = (uint32_t)(rel_addr + 12u) | 1u;
     uint32_t prs_resume = (uint32_t)(prs_addr + 12u) | 1u;
+    uint32_t mov_resume = (uint32_t)(mov_addr + 12u) | 1u;
     if (s_mtf.ops.write_mem((uintptr_t)&zvp_mtf_rel_resume_slot, &rel_resume, sizeof(rel_resume)) != 0 ||
-        s_mtf.ops.write_mem((uintptr_t)&zvp_mtf_prs_resume_slot, &prs_resume, sizeof(prs_resume)) != 0) {
+        s_mtf.ops.write_mem((uintptr_t)&zvp_mtf_prs_resume_slot, &prs_resume, sizeof(prs_resume)) != 0 ||
+        s_mtf.ops.write_mem((uintptr_t)&zvp_mtf_mov_resume_slot, &mov_resume, sizeof(mov_resume)) != 0) {
         zvp_logf("[mtf] 跳板复原槽写入失败");
         return -1;
     }
 
-    uint8_t br_rel[12], br_prs[12];
+    uint8_t br_rel[12], br_prs[12], br_mov[12];
     encode_thumb_abs_branch(br_rel, (uintptr_t)&zvp_mtf_hook_release);
     encode_thumb_abs_branch(br_prs, (uintptr_t)&zvp_mtf_hook_press);
+    encode_thumb_abs_branch(br_mov, (uintptr_t)&zvp_mtf_hook_move);
 
     if (s_mtf.ops.write_mem(rel_addr, br_rel, sizeof(br_rel)) != 0 ||
-        s_mtf.ops.write_mem(prs_addr, br_prs, sizeof(br_prs)) != 0) {
-        /* 如仅写了一半则立刻回滚 */
+        s_mtf.ops.write_mem(prs_addr, br_prs, sizeof(br_prs)) != 0 ||
+        s_mtf.ops.write_mem(mov_addr, br_mov, sizeof(br_mov)) != 0) {
+        /* 如仅写了一部分则立刻全量回滚 */
         (void)s_mtf.ops.write_mem(rel_addr, k_orig_rel, sizeof(k_orig_rel));
         (void)s_mtf.ops.write_mem(prs_addr, k_orig_prs, sizeof(k_orig_prs));
+        (void)s_mtf.ops.write_mem(mov_addr, k_orig_mov, sizeof(k_orig_mov));
         zvp_logf("[mtf] 内联分支补丁写入失败，已回滚");
         return -1;
     }
 
     __sync_synchronize();
     s_mtf.hooks_installed = true;
-    zvp_logf("[mtf] 原厂菜单/Fn触控激活成功: libObj=0x%x view2=0x%x caution=0x%x view4=0x%x",
-             (unsigned)s_mtf.lib_base, (unsigned)s_mtf.view2_base,
-             (unsigned)s_mtf.caution_base, (unsigned)s_mtf.view4_base);
+
+    mtf_diagf("[mtf] 原厂菜单/Fn/回放触控激活成功: libObj=0x%x view2=0x%x caution=0x%x view4=0x%x",
+              (unsigned)s_mtf.lib_base, (unsigned)s_mtf.view2_base,
+              (unsigned)s_mtf.caution_base, (unsigned)s_mtf.view4_base);
     return 0;
 }
 
@@ -935,11 +1583,13 @@ void zvp_menu_touch_uninstall(void)
     }
     uintptr_t rel_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_REL);
     uintptr_t prs_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_PRS);
+    uintptr_t mov_addr = (uintptr_t)(s_mtf.lib_base + MTF_OFF_HOOK_MOV);
     s_mtf.hooks_installed = false;
     __sync_synchronize();
     (void)s_mtf.ops.write_mem(rel_addr, k_orig_rel, sizeof(k_orig_rel));
     (void)s_mtf.ops.write_mem(prs_addr, k_orig_prs, sizeof(k_orig_prs));
-    zvp_logf("[mtf] 已安全卸载原厂菜单/Fn触控内联钩子");
+    (void)s_mtf.ops.write_mem(mov_addr, k_orig_mov, sizeof(k_orig_mov));
+    zvp_logf("[mtf] 已安全卸载原厂菜单/Fn/回放触控内联钩子");
 }
 
 void zvp_menu_touch_get_stats(zvp_menu_touch_stats_t *out_stats)

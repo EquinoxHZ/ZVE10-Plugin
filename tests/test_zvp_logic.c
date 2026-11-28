@@ -1988,6 +1988,50 @@ static void test_menu_touch_logic(void)
     assert(!zvp_menu_touch_is_enabled());
     zvp_menu_touch_set_enabled(true);
     assert(zvp_menu_touch_is_enabled());
+    /* 6. 回放单图左右滑切图手势判定 */
+    assert(zvp_menu_touch_classify_pb_swipe(-60, 10, 60, true) == ZVP_MTF_GESTURE_SWIPE_LEFT);
+    assert(zvp_menu_touch_classify_pb_swipe(55, -12, 55, true) == ZVP_MTF_GESTURE_SWIPE_RIGHT);
+    assert(zvp_menu_touch_classify_pb_swipe(-47, 0, 47, true) == ZVP_MTF_GESTURE_TAP);
+    assert(zvp_menu_touch_classify_pb_swipe(-60, 35, 60, true) == ZVP_MTF_GESTURE_TAP);
+    assert(zvp_menu_touch_classify_pb_swipe(-80, 0, 80, false) == ZVP_MTF_GESTURE_TAP);
+
+    /* 7. 回放双击进入/退出放大手势判定 */
+    assert(zvp_menu_touch_is_double_tap(200u, 320, 240, 315, 245, true, 5));
+    assert(zvp_menu_touch_is_double_tap(380u, 360, 200, 320, 240, true, 20));
+    assert(!zvp_menu_touch_is_double_tap(0u, 320, 240, 320, 240, true, 0));
+    assert(!zvp_menu_touch_is_double_tap(381u, 320, 240, 320, 240, true, 0));
+    assert(!zvp_menu_touch_is_double_tap(180u, 320, 240, 320, 240, false, 0));
+    assert(!zvp_menu_touch_is_double_tap(180u, 320, 240, 320, 240, true, 21));
+    assert(!zvp_menu_touch_is_double_tap(180u, 361, 240, 320, 240, true, 0));
+    assert(!zvp_menu_touch_is_double_tap(180u, 320, 281, 320, 240, true, 0));
+
+    /* 8. 放大回放触摸拖动平移量化器 */
+    int adx = 35, ady = 10;
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 28) == 2 && adx == 7 && ady == 10);
+    adx = -30; ady = -10;
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 28) == 3 && adx == -2 && ady == -10);
+    adx = 5; ady = 32;
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 28) == 0 && adx == 5 && ady == 4);
+    adx = -5; ady = -29;
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 28) == 1 && adx == -5 && ady == -1);
+    adx = 27; ady = -27;
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 28) == -1 && adx == 27 && ady == -27);
+    assert(zvp_menu_touch_zoom_pan_step(NULL, &ady, 28) == -1);
+    assert(zvp_menu_touch_zoom_pan_step(&adx, &ady, 0) == -1);
+
+    /* 9. 菜单页可见行钳制（兼容拍照第 4 页 rows=7） */
+    assert(zvp_menu_touch_visible_rows(0) == 0);
+    assert(zvp_menu_touch_visible_rows(6) == 6);
+    assert(zvp_menu_touch_visible_rows(7) == 6);
+    assert(zvp_menu_touch_visible_rows(16) == 6);
+    assert(zvp_menu_touch_visible_rows(-1) == -1);
+    assert(zvp_menu_touch_visible_rows(17) == -1);
+
+    /* 10. 单图回放滑动手势对应的 ViewSinglePb::slot73 action 映射 */
+    assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_SWIPE_LEFT) == 14);
+    assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_SWIPE_RIGHT) == 12);
+    assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_TAP) == -1);
+    assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_SWIPE_UP) == -1);
 }
 
 #include "zvp_color_cal.h"
