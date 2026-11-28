@@ -17,7 +17,7 @@ description: >-
 
 在向相机执行任何命令前，请先向用户确认以下 3 项条件（缺一则先引导用户准备）：
 
-1. **机型确认**：仅支持第一代 **Sony ZV-E10 (`ILCE-ZV-E10`)**。若用户是 ZV-E10 II 或其他型号，**立即拒绝安装**。
+1. **机型与固件确认**：仅支持第一代 **Sony ZV-E10 (`ILCE-ZV-E10`)**，当前已验证固件为 **2.02（`/version.txt` = `30110_05.2025031501`）** 与 **2.03（`/version.txt` = `30110_06.2026060501`）**。若用户是 ZV-E10 II 或其他型号，**立即拒绝安装**。
 2. **相机连接与 Windows 驱动状态**：
    - 相机已插入 SD 卡并开机；
    - 相机菜单：`设置 (Setup) -> USB 连接模式 -> 大容量存储 (Mass Storage)`；
@@ -35,7 +35,7 @@ description: >-
 
 1. **严禁并发操作 USB / `camtool`**：同一时刻只能运行一个 `probe_zve10_runtime.py` 或 `cam.py` 进程；推送、启用、重启、等待、读取日志必须**单命令严格串行**执行。
 2. **推送前必须校验 ELF ABI**：只要重新编译了 `build-arm/libzve10plugin.so`，推送前必须执行 `tools/verify_elf_abi.py` 并确认输出 `ELF/ABI/GLIBC 约束全部校验通过`（目标板仅支持 ARMv7 soft-float EABI5 与 `<= GLIBC_2.11.2`）。
-3. **禁止直接覆写内存已映射文件，禁止走 `0xff01` 直接写 2.03 文件**：切勿手动 `cam.py put` 覆写 `/tmp/libzve10plugin.so`，必须使用 `probe_zve10_runtime.py --stage-tmp`（统一通过 `/tmp/jiritsu/` 中转 + 目标目录临时文件原子 `mv`，全面兼容 2.02/2.03）。
+3. **禁止直接覆写内存已映射文件，禁止走 `0xff01` 直接写 2.03 文件，禁止向 `/tmp/jiritsu/libJit.so` 写插件**：切勿手动 `cam.py put` 覆写 `/tmp/libzve10plugin.so`，必须使用 `probe_zve10_runtime.py --stage-tmp`（统一通过 `/tmp/jiritsu/` 中转 + 目标目录临时文件原子 `mv`，全面兼容 2.02/2.03）；也不要试图将插件写入 `/tmp/jiritsu/libJit.so` 触发 `dlopen`，该路径被机内 Jiritsu 服务独占并会立即还原为 `440 B` 自有载荷。
 4. **先体检再启用**：首次启用前务必运行 `--check`，确认 USB / Jiritsu / `sh` 通道与 `/setting/kemco.txt` 状态正常（脚本不依赖 `od` 也不因缺失 `backup/*.bin` 中断），且原厂基线字节校验通过（`libNetService.so` 为 `90 b5 95 b0`，`CautionConfig.so` 为 `20`）。
 5. **严禁手动改写 `/setting/kemco.txt`**：如需启用冷启动 (`warm.mode=0`) 或还原暖启动 (`warm.mode=2`)，只能调用 `--enable-coldboot` / `--restore-warmboot`（内置首次原厂基线备份 `backups/kemco/kemco.txt.orig`、单字节锚点校对与写后 SHA-256 回读自动回滚保护）。
 
@@ -114,6 +114,8 @@ uv run python tools/probe_zve10_runtime.py --enable-coldboot
 ```
 
 > 说明：脚本会自动备份原厂 `/setting/kemco.txt` 至 `backups/kemco/kemco.txt.orig`，仅单字节将 `warm.mode=2` 改为 `warm.mode=0` 并执行 SHA-256 回读核对。
+>
+> **备选方式（不改 `kemco.txt` 保持原厂暖启动）**：若用户不希望修改 `/setting/kemco.txt`，可在启用预载后通过单次快照失效穿透一次冷启：`echo 1 > /sys/power/image_drop`，随后断电拔电池 5 秒再开机。首次冷启加载 `im.elf` 后，后续正常关机会将已注入插件的 `im.elf` 写入新 WBI 快照继续生效。
 
 ### Step 5：重启相机并等待重连，拉取运行日志验证
 
@@ -151,8 +153,20 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
   uv run python tools/probe_zve10_runtime.py --preload-status
   uv run python tools/probe_zve10_runtime.py --reset-boot-guard
   ```
+- **冷启与暖启动（WARMBOOT / WBI）判据**：
+  - 使用 `--preload-status` 或 `cam.py sh` 检查 `/proc/ssboot/state` 与 `dmesg | grep -i warmboot`：
+  - 若 `ssboot_state=snapshot`、`dmesg` 出现 `WARMBOOT` 或多次开关机后 `IM_PID` 恒定不变且 `LD_PRELOAD=NONE`，说明机身仍在恢复 WBI 内存快照，未执行 `bootin.elf` / `preload`。需执行 `--enable-coldboot`（或 `echo 1 > /sys/power/image_drop` 后拔电池冷启一次）使 `ssboot_state=idle`；
+  - 正常冷启加载成功后，`/proc/<IM_PID>/maps` 应可见 `/tmp/libzve10plugin.so` 映射段，`/tmp/zve10plugin.log` 出现新增运行日志。
+- **配置 `dmode=3p` / `preload` 重启后被清空**：
+  - 检查日志是否出现 `开机看门狗自熔断触发: ... 已自动还原mode3并清空preload`。当连续 2 次启动未能健康驻留时，插件看门狗会自动清除 `dmode`/`preload` 防止死循环；排查并解决异常后，需**先执行 `--reset-boot-guard` 清零计数器，再重新执行 `--enable-preload`**。
+- **极端兼容备选：`/etc/ld.so.preload` 注入（仅当 `dmode=3p` 链路确认失效时使用）**：
+  - 主路径始终优先使用 `--enable-preload`（`/setting/mode/dmode=3p`），因为其只注入 `im.elf` 且受 `zvp_boot_guard` 自动熔断保护；
+  - 若少数固件场景下 `dmode=3p` 无法由 `bootin.elf` 拉起，可作为兜底将 `/tmp/libzve10plugin.so` **追加**到 `/etc/ld.so.preload`（写入位于闪存 `nflasha10`）：
+    - **切勿使用 `>` 直接覆写**（以免覆盖如 `ZV-E10-Custom-LUT` 等其他共存插件条目），应先 `grep -qxF '/tmp/libzve10plugin.so' /etc/ld.so.preload || echo '/tmp/libzve10plugin.so' >> /etc/ld.so.preload`；
+    - 插件 `zvp_on_preload_init` 内置 `im.elf` 进程名门禁，其余系统进程会自动惰性跳过；但需注意 **`zvp_boot_guard` 自熔断不会自动清理 `/etc/ld.so.preload`**；
+    - 如后续需卸载此方式，必须先移除 `/etc/ld.so.preload` 中的 `/tmp/libzve10plugin.so` 行（或无其他插件时删除该文件），再执行 `echo 1 > /sys/power/image_drop` 并拔电池冷启一次使快照刷新回原厂。
 - **日志显示 `NO_LOG`**：
-  - 使用 `--preload-status` 检查是否仍为 `warm.mode=2`（需运行 `--enable-coldboot`），或是否缺少 `/tmp/libzve10plugin.so`、`dmode` 非 `3p`、触发了看门狗自熔断 (`trip_count > 0`)。
+  - 使用 `--preload-status` 检查是否仍为 `warm.mode=2` / `ssboot_state=snapshot`（需运行 `--enable-coldboot` 或 `image_drop` 拔电池冷启），或是否缺少 `/tmp/libzve10plugin.so`、`dmode` 非 `3p`、触发了看门狗自熔断 (`trip_count > 0`)。
 - **日志显示 `卡控门禁拦截启动`**：
   - `DISABLED_NO_CARD`：请插入 SD 卡后再开机；
   - `DISABLED_KILL_FILE`：SD 卡根目录或 `/tmp/` 存在 `ZVP_OFF` 文件，删除后重启即可恢复。
