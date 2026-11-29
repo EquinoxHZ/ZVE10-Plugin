@@ -72,6 +72,7 @@ bool zvp_menu_touch_is_double_tap(uint32_t dt_ms,
 int zvp_menu_touch_zoom_pan_step(int *accum_dx, int *accum_dy, int step_px);
 int zvp_menu_touch_visible_rows(int total_rows);
 int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe);
+bool zvp_menu_touch_is_fn_grid_state(uint32_t fn_state);
 
 /* 真机运行期管理接口（在宿主测试中为空桩） */
 int  zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops);

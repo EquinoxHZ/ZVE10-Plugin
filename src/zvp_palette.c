@@ -179,6 +179,10 @@ void zvp_palette_fill_stock_packet(zvp_lut_slot_packet_t *out_pkt)
     out_pkt->matrix[0] = 1024;
     out_pkt->matrix[4] = 1024;
     out_pkt->matrix[8] = 1024;
+    /* zvc_fl4.ko publish() 中 coef[4..7] 以 128 (1.0x) 为中性饱和度原点，0 会导致原厂画面全黑白 */
+    for (int i = 4; i < 8; i++) {
+        out_pkt->coef[i] = 128;
+    }
     memcpy(out_pkt->gamma96, k_stock_gamma96, sizeof(k_stock_gamma96));
 }
 

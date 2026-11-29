@@ -405,7 +405,16 @@ int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
         g_rt.pal_last_base_sel = g_rt.lut.active_sel;
         zvp_palette_mark_applied(&g_rt.palette, now_ms);
     } else {
-        /* 出错时推后下次节流重试窗口，避免每帧无意义高频刷日志 */
+        /* 出错时推后下次节流重试窗口，并每 2s 打 1 条错误日志以便排错 */
+        static uint64_t s_last_pal_err_ms = 0u;
+        if (s_last_pal_err_ms == 0u || now_ms < s_last_pal_err_ms || (now_ms - s_last_pal_err_ms) >= 2000u) {
+            s_last_pal_err_ms = now_ms;
+            zvp_logf("[lut] pal_sync failed rc=%d sel=%u ovr=%d seq=%u cat_rc=%d",
+                     rc, (unsigned)g_rt.lut.active_sel,
+                     g_rt.lut.pal_override_active ? 1 : 0,
+                     (unsigned)g_rt.lut.pal_override_seq,
+                     g_rt.lut.last_catalog_rc);
+        }
         g_rt.palette.last_apply_ms = now_ms;
     }
     return rc;
@@ -668,6 +677,16 @@ void zvp_runtime_handle_action_mask(uint32_t act_mask)
         zvp_ui_set_visible(&g_rt.ui, false);
     }
 
+    if (act_mask & ZVP_ACT_TOGGLE_PALETTE) {
+        if (g_rt.input.menu_visible && !g_rt.palette.enabled) {
+            g_rt.input.menu_visible = false;
+            (void)zvp_lut_flush_pending_cfg(&g_rt.lut);
+            (void)zvp_color_cal_flush_cfg(&g_rt.color_cal);
+            zvp_ui_set_visible(&g_rt.ui, false);
+        }
+        zvp_ui_toggle_palette(&g_rt.ui, "fn_long");
+    }
+
     if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_NAV_DOWN |
                     ZVP_ACT_NAV_LEFT | ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_ENTER |
                     ZVP_ACT_DIAL_NEXT | ZVP_ACT_DIAL_PREV)) {
@@ -681,6 +700,150 @@ void zvp_runtime_handle_action_mask(uint32_t act_mask)
     }
 }
 
+static bool read_str_ref_clock_ms(int64_t *out_ms, bool *out_is_boottime)
+{
+    if (!out_ms) {
+        return false;
+    }
+#if defined(__arm__) && defined(SYS_clock_gettime)
+    int32_t ts[2] = { 0, 0 }; /* 32-bit ARM EABI struct timespec，规避 __clock_gettime64@GLIBC_2.34 */
+    if (syscall(SYS_clock_gettime, 7 /* CLOCK_BOOTTIME */, ts) == 0) {
+        *out_ms = (int64_t)(uint32_t)ts[0] * 1000LL + (int64_t)(uint32_t)ts[1] / 1000000LL;
+        if (out_is_boottime) *out_is_boottime = true;
+        return true;
+    }
+    if (syscall(SYS_clock_gettime, 0 /* CLOCK_REALTIME */, ts) == 0) {
+        *out_ms = (int64_t)(uint32_t)ts[0] * 1000LL + (int64_t)(uint32_t)ts[1] / 1000000LL;
+        if (out_is_boottime) *out_is_boottime = false;
+        return true;
+    }
+#else
+    (void)out_is_boottime;
+#endif
+    return false;
+}
+
+static void arm_sound_resume(uint64_t due_ms, uint32_t reason_bit, bool urgent)
+{
+    if (!g_rt.sound_resume_armed || due_ms > g_rt.sound_resume_due_ms) {
+        g_rt.sound_resume_due_ms = due_ms;
+    }
+    g_rt.sound_resume_reason_mask |= reason_bit;
+    if (urgent) {
+        g_rt.sound_resume_urgent = true;
+    }
+    g_rt.sound_resume_armed = true;
+}
+
+static void format_resume_reasons(uint32_t mask, char *buf, size_t cap)
+{
+    if (!buf || cap == 0u) return;
+    buf[0] = '\0';
+    static const struct { uint32_t bit; const char *name; } k_tags[] = {
+        { 0x01u, "audio_pin" },
+        { 0x02u, "audio_res" },
+        { 0x04u, "mem_pipe" },
+        { 0x08u, "power_key" },
+        { 0x10u, "boottime" },
+        { 0x20u, "wall_clk" },
+        { 0x40u, "ui_gap" },
+        { 0x80u, "bin_miss" },
+    };
+    size_t pos = 0u;
+    for (size_t i = 0u; i < sizeof(k_tags) / sizeof(k_tags[0]); i++) {
+        if (mask & k_tags[i].bit) {
+            pos += (size_t)snprintf(buf + pos, cap - pos, "%s%s", pos ? "+" : "", k_tags[i].name);
+            if (pos + 1u >= cap) break;
+        }
+    }
+    if (pos == 0u) {
+        snprintf(buf, cap, "none");
+    }
+}
+
+static void process_sound_resume_if_needed(uint64_t now)
+{
+    uint32_t pwr_seq = __atomic_load_n(&g_rt.power_resume_seq, __ATOMIC_ACQUIRE);
+    if (pwr_seq != g_rt.handled_power_resume_seq) {
+        g_rt.handled_power_resume_seq = pwr_seq;
+        if (g_rt.shutter_sound_enabled || g_rt.sound.prepared) {
+            uint64_t pwr_ms = __atomic_load_n(&g_rt.power_resume_ms, __ATOMIC_ACQUIRE);
+            uint64_t base = (pwr_ms > now) ? pwr_ms : now;
+            arm_sound_resume(base + 1200u, 0x08u, false);
+        }
+    }
+
+    uint32_t snd_seq = zvp_sound_hook_get_resume_seq();
+    if (snd_seq != g_rt.handled_audio_resume_seq) {
+        g_rt.handled_audio_resume_seq = snd_seq;
+        uint32_t hook_reasons = zvp_sound_hook_take_resume_reasons() & 0x07u;
+        if (hook_reasons == 0u) hook_reasons = 0x02u;
+        if (g_rt.shutter_sound_enabled || g_rt.sound.prepared) {
+            arm_sound_resume(now + 1200u, hook_reasons, false);
+        }
+    }
+
+    if (g_rt.last_resume_check_ms == 0u || (now - g_rt.last_resume_check_ms) >= 500u) {
+        uint64_t gap = (g_rt.last_resume_check_ms > 0u && now > g_rt.last_resume_check_ms)
+                           ? (now - g_rt.last_resume_check_ms) : 0u;
+        g_rt.last_resume_check_ms = now;
+
+        int64_t ref_ms = 0;
+        bool is_boot = false;
+        if (read_str_ref_clock_ms(&ref_ms, &is_boot)) {
+            int64_t diff_ms = ref_ms - (int64_t)now;
+            if (g_rt.has_wall_mono_diff && g_rt.wall_mono_is_boottime == is_boot) {
+                int64_t delta = diff_ms - g_rt.last_wall_mono_diff_ms;
+                if (delta < 0) delta = -delta;
+                if ((delta > 3000LL || gap > 5000u) &&
+                    (g_rt.shutter_sound_enabled || g_rt.sound.prepared)) {
+                    uint32_t rbit = (delta > 3000LL) ? (is_boot ? 0x10u : 0x20u) : 0x40u;
+                    arm_sound_resume(now + 1200u, rbit, false);
+                }
+            }
+            g_rt.last_wall_mono_diff_ms = diff_ms;
+            g_rt.wall_mono_is_boottime = is_boot;
+            g_rt.has_wall_mono_diff = true;
+        } else if (gap > 5000u && (g_rt.shutter_sound_enabled || g_rt.sound.prepared)) {
+            arm_sound_resume(now + 1200u, 0x40u, false);
+        }
+
+        if (g_rt.shutter_sound_enabled && g_rt.sound.prepared) {
+            const char *bin_path = g_rt.sound.active_bin_path[0]
+                                       ? g_rt.sound.active_bin_path
+                                       : ZVP_SOUND_ACTIVE_BIN_PATH;
+            if (access(bin_path, F_OK) != 0) {
+                arm_sound_resume(now, 0x80u, true);
+            }
+        }
+    }
+
+    /* 仅在启动门禁通过且 UI 通道就绪后执行，且非 bin_missing 场景强制 >=5000ms 去抖 */
+    if (g_rt.sound_resume_armed &&
+        g_rt.boot_evaluated && g_rt.bridge.canvas_ready &&
+        now >= g_rt.sound_resume_due_ms) {
+        if (!g_rt.sound_resume_urgent &&
+            g_rt.last_sound_resume_exec_ms != 0u &&
+            (now - g_rt.last_sound_resume_exec_ms) < 5000u) {
+            g_rt.sound_resume_armed = false;
+            g_rt.sound_resume_reason_mask = 0u;
+            return;
+        }
+        uint32_t rmask = g_rt.sound_resume_reason_mask;
+        g_rt.sound_resume_armed = false;
+        g_rt.sound_resume_urgent = false;
+        g_rt.sound_resume_reason_mask = 0u;
+        if (g_rt.shutter_sound_enabled || g_rt.sound.prepared) {
+            char rbuf[64];
+            format_resume_reasons(rmask, rbuf, sizeof(rbuf));
+            g_rt.last_sound_resume_exec_ms = now;
+            zvp_sound_invalidate_for_resume(&g_rt.sound, g_rt.shutter_sound_enabled, rbuf);
+            g_rt.handled_audio_resume_seq = zvp_sound_hook_get_resume_seq();
+            (void)zvp_sound_hook_take_resume_reasons();
+        }
+    }
+}
+
 void zvp_runtime_on_animate(void)
 {
     if (!g_rt.plugin_active) {
@@ -688,6 +851,9 @@ void zvp_runtime_on_animate(void)
     }
 
     uint64_t now = zvp_monotonic_ms();
+
+    /* 0. 处理电源开关/暖启动唤醒后自定义快门音热重载 */
+    process_sound_resume_if_needed(now);
 
     /* 排空静态拍照管线只读测绘探针日志 */
     zvp_capture_probe_drain_logs();
@@ -725,7 +891,8 @@ void zvp_runtime_on_animate(void)
 
         if (act & (ZVP_ACT_NAV_UP | ZVP_ACT_NAV_DOWN | ZVP_ACT_NAV_LEFT |
                    ZVP_ACT_NAV_RIGHT | ZVP_ACT_NAV_ENTER |
-                   ZVP_ACT_DIAL_NEXT | ZVP_ACT_DIAL_PREV)) {
+                   ZVP_ACT_DIAL_NEXT | ZVP_ACT_DIAL_PREV |
+                   ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CLOSE_MENU | ZVP_ACT_TOGGLE_PALETTE)) {
             had_key_nav = true;
         }
         zvp_runtime_handle_action_mask(act);
@@ -853,6 +1020,7 @@ void zvp_runtime_on_animate(void)
 
     uint32_t tick_act = zvp_input_tick(&g_rt.input, now);
     if (tick_act != ZVP_ACT_NONE) {
+        had_key_nav = true;
         zvp_runtime_handle_action_mask(tick_act);
     }
 
@@ -1065,7 +1233,8 @@ static bool is_touch_event(const zvp_infra_input_event_t *ev)
 
 static void enqueue_action_mask(uint32_t act)
 {
-    uint32_t q_act = act & ~(ZVP_ACT_CONSUME_SYS | ZVP_ACT_DEFER_C1 | ZVP_ACT_REPLAY_C1);
+    uint32_t q_act = act & ~(ZVP_ACT_CONSUME_SYS | ZVP_ACT_DEFER_C1 | ZVP_ACT_REPLAY_C1 |
+                             ZVP_ACT_DEFER_FN | ZVP_ACT_REPLAY_FN);
     if (q_act == ZVP_ACT_NONE) {
         return;
     }
@@ -1165,6 +1334,12 @@ static bool is_shutter_event_id(unsigned long ev_id)
            (c >= 0x15010230u && c <= 0x1501029Fu);
 }
 
+static bool is_power_event_id(unsigned long ev_id)
+{
+    uint32_t c = (uint32_t)ev_id;
+    return (c & 0xFFFFFFF0u) == ZVP_KEY_POWER;
+}
+
 static bool is_touch_event_id(unsigned long ev_id)
 {
     uint32_t c = (uint32_t)ev_id;
@@ -1236,6 +1411,19 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev)
 
     uint32_t keycode = ev->w0;
     uint64_t now = zvp_monotonic_ms();
+    if (is_power_event_id(keycode)) {
+        if (ev->w2 != 0u) {
+            g_rt.power_off_seen = true;
+        } else {
+            g_rt.power_off_seen = false;
+            g_rt.power_resume_ms = now;
+            __atomic_add_fetch(&g_rt.power_resume_seq, 1u, __ATOMIC_ACQ_REL);
+        }
+    } else if (g_rt.power_off_seen && keycode != 0u && !is_sensor_noise_event_id(keycode)) {
+        g_rt.power_off_seen = false;
+        g_rt.power_resume_ms = now;
+        __atomic_add_fetch(&g_rt.power_resume_seq, 1u, __ATOMIC_ACQ_REL);
+    }
     /* S2 快门全按按下 (0x15010030)：不拦截，仅异步触发自定义快门音 */
     if (keycode == 0x15010030u && ev->w2 != 0u) {
         trigger_shutter_sound_if_enabled(now);
@@ -1253,54 +1441,63 @@ static uint32_t dispatch_event_fast(const zvp_infra_input_event_t *ev)
         enqueue_action_mask(kact);
     }
     bool is_c1_key = (keycode == g_rt.input.c1_keycode || keycode == ZVP_KEY_C1_DEFOCUS_AUX);
-    if ((was_menu || g_rt.input.menu_visible || is_c1_key) && keycode != 0u &&
-        !is_sensor_noise_event_id(keycode)) {
+    bool is_fn_key = (keycode == ZVP_KEY_FN);
+    if ((was_menu || g_rt.input.menu_visible || is_c1_key || is_fn_key ||
+         is_power_event_id(keycode)) &&
+        keycode != 0u && !is_sensor_noise_event_id(keycode)) {
         enqueue_keylog(keycode, ev->w2, consumed);
     }
     return kact;
 }
 
-typedef struct zvp_deferred_c1_pkt {
+typedef struct zvp_deferred_key_pkt {
     bool is_snd;
     void *fn;
     int dev;
     zvp_infra_input_event_t ev;
-} zvp_deferred_c1_pkt_t;
+} zvp_deferred_key_pkt_t;
 
-#define ZVP_C1_DEFER_MAX 4u
-static zvp_deferred_c1_pkt_t s_c1_defer_pkts[ZVP_C1_DEFER_MAX];
-static uint32_t s_c1_defer_cnt = 0u;
+#define ZVP_DEFER_CHAN_C1  0
+#define ZVP_DEFER_CHAN_FN  1
+#define ZVP_KEY_DEFER_MAX  4u
+static zvp_deferred_key_pkt_t s_defer_pkts[2][ZVP_KEY_DEFER_MAX];
+static uint32_t s_defer_cnt[2] = {0u, 0u};
 static volatile long s_key_dispatch_tid = 0;
 
-static void record_deferred_c1_pkt(bool is_snd, void *fn, int dev, const zvp_infra_input_event_t *ev)
+static void record_deferred_pkt(int chan, bool is_snd, void *fn, int dev, const zvp_infra_input_event_t *ev)
 {
-    if (!ev || !fn) {
+    if (!ev || !fn || (chan != ZVP_DEFER_CHAN_C1 && chan != ZVP_DEFER_CHAN_FN)) {
         return;
     }
-    if (ev->w0 == g_rt.input.c1_keycode) {
-        s_c1_defer_cnt = 0u;
+    if ((chan == ZVP_DEFER_CHAN_C1 && ev->w0 == g_rt.input.c1_keycode) ||
+        (chan == ZVP_DEFER_CHAN_FN && ev->w0 == ZVP_KEY_FN)) {
+        s_defer_cnt[chan] = 0u;
     }
-    for (uint32_t i = 0u; i < s_c1_defer_cnt; i++) {
-        if (s_c1_defer_pkts[i].is_snd == is_snd &&
-            s_c1_defer_pkts[i].ev.w0 == ev->w0) {
+    uint32_t cnt = s_defer_cnt[chan];
+    for (uint32_t i = 0u; i < cnt; i++) {
+        if (s_defer_pkts[chan][i].is_snd == is_snd &&
+            s_defer_pkts[chan][i].ev.w0 == ev->w0) {
             return;
         }
     }
-    if (s_c1_defer_cnt < ZVP_C1_DEFER_MAX) {
-        s_c1_defer_pkts[s_c1_defer_cnt].is_snd = is_snd;
-        s_c1_defer_pkts[s_c1_defer_cnt].fn = fn;
-        s_c1_defer_pkts[s_c1_defer_cnt].dev = dev;
-        s_c1_defer_pkts[s_c1_defer_cnt].ev = *ev;
-        s_c1_defer_cnt++;
+    if (cnt < ZVP_KEY_DEFER_MAX) {
+        s_defer_pkts[chan][cnt].is_snd = is_snd;
+        s_defer_pkts[chan][cnt].fn = fn;
+        s_defer_pkts[chan][cnt].dev = dev;
+        s_defer_pkts[chan][cnt].ev = *ev;
+        s_defer_cnt[chan] = cnt + 1u;
     }
 }
 
-static void replay_deferred_c1_pkts(void)
+static void replay_deferred_pkts(int chan)
 {
-    uint32_t cnt = s_c1_defer_cnt;
-    s_c1_defer_cnt = 0u;
+    if (chan != ZVP_DEFER_CHAN_C1 && chan != ZVP_DEFER_CHAN_FN) {
+        return;
+    }
+    uint32_t cnt = s_defer_cnt[chan];
+    s_defer_cnt[chan] = 0u;
     for (uint32_t i = 0u; i < cnt; i++) {
-        zvp_deferred_c1_pkt_t *p = &s_c1_defer_pkts[i];
+        zvp_deferred_key_pkt_t *p = &s_defer_pkts[chan][i];
         if (!p->fn) {
             continue;
         }
@@ -1319,7 +1516,10 @@ static int dispatch_key_entry_impl(bool is_snd, void *fn_ptr, int dev, zvp_infra
         uint32_t kact = dispatch_event_fast(ev);
         bool consumed = (kact & ZVP_ACT_CONSUME_SYS) != 0u;
         if (kact & ZVP_ACT_DEFER_C1) {
-            record_deferred_c1_pkt(is_snd, fn_ptr, dev, ev);
+            record_deferred_pkt(ZVP_DEFER_CHAN_C1, is_snd, fn_ptr, dev, ev);
+        }
+        if (kact & ZVP_ACT_DEFER_FN) {
+            record_deferred_pkt(ZVP_DEFER_CHAN_FN, is_snd, fn_ptr, dev, ev);
         }
         mark_thread_suppress(tid, consumed);
         if (consumed) {
@@ -1327,7 +1527,10 @@ static int dispatch_key_entry_impl(bool is_snd, void *fn_ptr, int dev, zvp_infra
             return 0;
         }
         if (kact & ZVP_ACT_REPLAY_C1) {
-            replay_deferred_c1_pkts();
+            replay_deferred_pkts(ZVP_DEFER_CHAN_C1);
+        }
+        if (kact & ZVP_ACT_REPLAY_FN) {
+            replay_deferred_pkts(ZVP_DEFER_CHAN_FN);
         }
         int ret = 0;
         if (fn_ptr) {
@@ -1539,11 +1742,12 @@ void *_ZN12InputService11createEventEmh(void *self, unsigned long ev_id, unsigne
                                hi == 0x15030000u || hi == 0x15040000u ||
                                hi == 0x15050000u || hi == 0x15070000u);
         if (is_input_group && !is_shutter_event_id(ev_id) &&
+            !is_power_event_id(ev_id) &&
             !is_sensor_noise_event_id((uint32_t)ev_id)) {
             enqueue_keylog((uint32_t)ev_id, 0xCE000000u | (uint32_t)flag, true);
         }
         if (((hi == 0x15010000u || hi == 0x15020000u || hi == 0x15030000u) &&
-             !is_shutter_event_id(ev_id)) ||
+             !is_shutter_event_id(ev_id) && !is_power_event_id(ev_id)) ||
             is_dial_event_id(ev_id)) {
             return NULL;
         }

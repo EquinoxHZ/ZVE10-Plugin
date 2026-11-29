@@ -97,7 +97,11 @@ bool zvp_sound_play(zvp_sound_mgr_t *mgr, uint64_t now_ms);
 bool zvp_sound_play_prepared(zvp_sound_mgr_t *mgr, uint64_t now_ms);
 /* 全量恢复系统 SoundTable 原始槽位、关闭重映射并清理临时音频缓存 */
 void zvp_sound_reset(zvp_sound_mgr_t *mgr);
+/* 休眠/暖启动/电源开关复位唤醒后，清理失效 adf 缓存并可选重新准备当前音效 */
+void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const char *reason);
 void zvp_sound_hook_reset(void);
+uint32_t zvp_sound_hook_get_resume_seq(void);
+uint32_t zvp_sound_hook_take_resume_reasons(void);
 bool zvp_sound_hook_unregist_adf(uint8_t adf_id);
 
 #define ZVP_OSAL_NOTIFY_CAPTURE_START 0x1000u

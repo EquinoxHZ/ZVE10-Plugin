@@ -342,6 +342,19 @@ static void test_input_c1_and_flip(void)
     assert(st.menu_visible);
     assert(zvp_input_process_key(&st, ZVP_KEY_LEGACY_MENU, true, 2720) == ZVP_ACT_CONSUME_SYS);
     assert(st.menu_visible);
+
+    /* 4b. 菜单开启时按电源/关机键绝不消费（无 CONSUME_SYS），顺手关菜单刷盘并直通原厂关机 */
+    act = zvp_input_process_key(&st, ZVP_KEY_POWER, true, 2730);
+    assert(act == ZVP_ACT_CLOSE_MENU);
+    assert((act & ZVP_ACT_CONSUME_SYS) == 0u);
+    assert(!st.menu_visible);
+    assert(zvp_input_process_key(&st, ZVP_KEY_POWER, false, 2740) == ZVP_ACT_NONE);
+    assert(zvp_input_process_key(&st, 0x15010012u, true, 2745) == ZVP_ACT_NONE);
+    /* 重新按 C1 打开菜单继续后续滚轮与触摸测试 */
+    assert((zvp_input_process_key(&st, ZVP_KEY_C1_DEFAULT, true, 2750) & ZVP_ACT_DEFER_C1) != 0u);
+    assert((zvp_input_tick(&st, 3260) & ZVP_ACT_TOGGLE_MENU) != 0u);
+    assert(zvp_input_process_key(&st, ZVP_KEY_C1_DEFAULT, false, 3300) == ZVP_ACT_CONSUME_SYS);
+    assert(st.menu_visible);
     assert(zvp_input_process_dial(&st, ZVP_KEY_DIAL_WHEEL, 1) == (ZVP_ACT_DIAL_NEXT | ZVP_ACT_CONSUME_SYS));
     assert(zvp_input_process_dial(&st, ZVP_KEY_DIAL_TOP, -1) == (ZVP_ACT_DIAL_PREV | ZVP_ACT_CONSUME_SYS));
     zvp_input_update_flip(&st, true);
@@ -648,6 +661,46 @@ static void test_sound_wav_and_f0_conversion(void)
     }
     assert(checked_samples);
     zvp_sound_on_sys_data(mock_sys_snd);
+
+    /* 6b. 模拟开关机/暖启动唤醒：在 adfTable[3] 放置系统固定槽位 0x02(isFixed=1)，
+     *     在 adfTable[8] 放入插件当前占用的非固定槽位 0x2e 并删除缓存 bin，
+     *     验证 zvp_sound_invalidate_for_resume() 只清理非固定插件槽、保留系统固定槽位、
+     *     推进槽位游标并重建 zvp_test_shutter.bin */
+    {
+        uint8_t *sys02 = mock_sys_snd + 140u + (size_t)0x02u * 160u;
+        uint8_t *adf3 = mock_sys_snd + 10860u + 3u * 16u;
+        memcpy(adf3 + 0u, &sys02, sizeof(sys02));
+        adf3[12u] = 1u; /* isFixed = 1 */
+        *(uint32_t *)(adf3 + 8u) = 3u;
+
+        uint8_t old_slot = mgr.active_slot;
+        assert(old_slot == 0x2eu);
+        uint8_t *old_ent = mock_sys_snd + 140u + (size_t)old_slot * 160u;
+        uint8_t *adf8 = mock_sys_snd + 10860u + 8u * 16u;
+        memcpy(adf8 + 0u, &old_ent, sizeof(old_ent));
+        if (sizeof(old_ent) <= 4u) {
+            adf8[6u] = 9u;
+        }
+        adf8[12u] = 0u; /* isFixed = 0 */
+        *(uint32_t *)(adf8 + 8u) = 3u;
+        remove("zvp_test_shutter.bin");
+
+        zvp_sound_invalidate_for_resume(&mgr, true, "test_resume");
+        assert(*(uint32_t *)(adf8 + 8u) == 0u);
+        assert(*(uint32_t *)(adf3 + 8u) == 3u);
+        assert(mgr.prepared);
+        assert(mgr.active_slot != old_slot);
+        assert(mgr.slot_cache[0].occupied);
+        FILE *rebuilt = fopen("zvp_test_shutter.bin", "rb");
+        assert(rebuilt != NULL);
+        fclose(rebuilt);
+
+        /* 验证先绑定后释放：当外部 WAV 读失败时，如果原 active_bin_path 仍在仍可安全恢复新槽，不致全静音 */
+        zvp_sound_invalidate_for_resume(&mgr, false, "test_clear");
+        assert(!mgr.prepared);
+        assert(!mgr.slot_cache[0].occupied);
+        assert(*(uint32_t *)(adf3 + 8u) == 3u);
+    }
 
     /* 7. 验证 zvp_sound_reset() 还原 SoundTable 槽位、关闭重映射、重置选择并删除缓存文件 */
     zvp_sound_reset(&mgr);
@@ -2113,6 +2166,12 @@ static void test_menu_touch_logic(void)
     assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_SWIPE_RIGHT) == 12);
     assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_TAP) == -1);
     assert(zvp_menu_touch_pb_swipe_action(ZVP_MTF_GESTURE_SWIPE_UP) == -1);
+
+    /* 11. Fn 2x6 瓷砖主菜单状态判定（仅 state == 1 允许格间切换/确认，2/3 为二级子界面） */
+    assert(zvp_menu_touch_is_fn_grid_state(1u));
+    assert(!zvp_menu_touch_is_fn_grid_state(0u));
+    assert(!zvp_menu_touch_is_fn_grid_state(2u));
+    assert(!zvp_menu_touch_is_fn_grid_state(3u));
 }
 
 #include "zvp_color_cal.h"
@@ -2445,6 +2504,12 @@ static void test_palette_and_multi_float_touch(void)
     zvp_palette_compose_packet(&pal, NULL, &stock_pkt);
     assert(stock_pkt.matrix[0] == 1024 && stock_pkt.matrix[4] == 1024 && stock_pkt.matrix[8] == 1024);
     assert(stock_pkt.matrix[1] == 0 && stock_pkt.matrix[2] == 0);
+    for (int i = 0; i < 4; i++) {
+        assert(stock_pkt.coef[i] == 0);
+    }
+    for (int i = 4; i < 8; i++) {
+        assert(stock_pkt.coef[i] == 128);
+    }
     assert(stock_pkt.gamma96[0] == 15u && stock_pkt.gamma96[79] == 1023u);
 
     zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_STYLE, 55, -60);
@@ -2537,7 +2602,7 @@ static void test_palette_and_multi_float_touch(void)
     zvp_input_init(&in, ZVP_KEY_C1_DEFAULT);
     in.menu_visible = false;
     zvp_input_set_extra_float(&in, 0u, true, 8, 162, 216, 258);
-    zvp_input_set_extra_float(&in, 1u, true, 230, 178, 148, 242);
+    zvp_input_set_extra_float(&in, 1u, true, 230, 162, 112, 258);
     assert(zvp_input_has_active_overlay(&in));
 
     /* 点中取景中心 (450, 200) -> 透传对焦 */
@@ -2552,6 +2617,37 @@ static void test_palette_and_multi_float_touch(void)
     /* 点中快捷滤镜窗 (280, 250) -> 拦截消费 */
     assert((zvp_input_process_touch(&in, 280, 250, true) & ZVP_ACT_CONSUME_SYS) != 0u);
     assert((zvp_input_process_touch(&in, 280, 250, false) & ZVP_ACT_CONSUME_SYS) != 0u);
+}
+
+static void test_fn_long_press_palette_and_short_replay(void)
+{
+    zvp_input_state_t in;
+    zvp_input_init(&in, ZVP_KEY_C1_DEFAULT);
+    assert(!in.menu_visible);
+
+    /* 1. 短按 FN (<500ms)：按下暂扣 + 消费，未满阈值 tick 无动作，松手触发 REPLAY_FN 回放原厂 */
+    uint32_t act = zvp_input_process_key(&in, ZVP_KEY_FN, true, 1000u);
+    assert(act == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_tick(&in, 1300u) == ZVP_ACT_NONE);
+    act = zvp_input_process_key(&in, ZVP_KEY_FN, false, 1320u);
+    assert(act == ZVP_ACT_REPLAY_FN);
+    assert((act & ZVP_ACT_CONSUME_SYS) == 0u);
+    assert((act & ZVP_ACT_TOGGLE_PALETTE) == 0u);
+
+    /* 2. 长按 FN (>=500ms)：tick 立即触发 TOGGLE_PALETTE 并吞掉后续松手 */
+    act = zvp_input_process_key(&in, ZVP_KEY_FN, true, 2000u);
+    assert(act == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_tick(&in, 2499u) == ZVP_ACT_NONE);
+    act = zvp_input_tick(&in, 2500u);
+    assert(act == (ZVP_ACT_TOGGLE_PALETTE | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_tick(&in, 2600u) == ZVP_ACT_NONE); /* 不重复触发 */
+    act = zvp_input_process_key(&in, ZVP_KEY_FN, false, 2700u);
+    assert(act == ZVP_ACT_CONSUME_SYS);
+
+    /* 3. 无 tick 情况下直接长按松手 (>=500ms) 也能可靠触发 */
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, true, 3000u) == (ZVP_ACT_DEFER_FN | ZVP_ACT_CONSUME_SYS));
+    assert(zvp_input_process_key(&in, ZVP_KEY_FN, false, 3550u) == (ZVP_ACT_TOGGLE_PALETTE | ZVP_ACT_CONSUME_SYS));
+    assert(!in.fn_is_down);
 }
 
 int main(void)
@@ -2573,6 +2669,7 @@ int main(void)
     test_color_cal_logic();
     test_shutter_burst_exposure_logic();
     test_palette_and_multi_float_touch();
+    test_fn_long_press_palette_and_short_replay();
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;
 }

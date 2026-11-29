@@ -675,15 +675,28 @@ static void lut_focus_slot_or_cat(zvp_ui_t *ui, const zvp_lut_ctx_t *lut)
 static void trigger_lut_preview_slot(zvp_runtime_t *rt, uint32_t sel, bool flush_now, const char *src)
 {
     if (!rt || sel >= rt->lut.num_slots) return;
-    int rc = zvp_lut_select_slot(&rt->lut, sel, flush_now, true);
-    if (sel > 0u) {
+    int rc = 0;
+    if (!zvp_palette_is_neutral(&rt->palette)) {
+        /* 调色盘非中性时单次直达合成下发，避免先恢复 18 槽再立即覆盖的冗余双提交 */
+        uint32_t prev_sel = rt->lut.active_sel;
+        rt->lut.active_sel = sel;
+        zvp_palette_mark_dirty(&rt->palette);
+        rc = zvp_runtime_sync_palette(zvp_monotonic_ms(), true);
+        if (rc != 0) {
+            rt->lut.active_sel = prev_sel;
+        } else {
+            rt->lut.cfg_dirty = true;
+            if (flush_now) {
+                (void)zvp_lut_flush_pending_cfg(&rt->lut);
+            }
+        }
+    } else {
+        rc = zvp_lut_select_slot(&rt->lut, sel, flush_now, true);
+    }
+    if (rc == 0 && sel > 0u) {
         rt->lut_last_nonzero_sel = sel;
     }
-    rt->lut_cfg_dirty_ms = flush_now ? 0u : zvp_monotonic_ms();
-    if (!zvp_palette_is_neutral(&rt->palette)) {
-        zvp_palette_mark_dirty(&rt->palette);
-        (void)zvp_runtime_sync_palette(zvp_monotonic_ms(), true);
-    }
+    rt->lut_cfg_dirty_ms = (rc == 0 && !flush_now) ? zvp_monotonic_ms() : 0u;
     zvp_logf("[lut] ui preview slot=%u (%s) rc=%d kmod=%d view=%d flush=%d src=%s",
              (unsigned)sel, rt->lut.look_names[sel], rc,
              rt->lut.kmod_loaded ? 1 : 0, rt->lut.last_preview.rc,
@@ -1042,6 +1055,12 @@ static void trigger_palette_toggle(zvp_runtime_t *rt, const char *src)
     zvp_logf("ui palette -> %d src=%s", next ? 1 : 0, src ? src : "?");
     zvp_ui_refresh(&rt->ui);
     zvp_ui_sync_overlay(&rt->ui);
+}
+
+void zvp_ui_toggle_palette(zvp_ui_t *ui, const char *src)
+{
+    (void)ui;
+    trigger_palette_toggle(zvp_runtime_get(), src);
 }
 
 static void on_palette_card_clicked(lv_event_t *e)
@@ -1872,15 +1891,15 @@ static void build_palette_widgets(zvp_ui_t *ui, lv_obj_t *parent)
 
     for (uint32_t i = 0u; i < ZVP_LUT_NUM_SLOTS; i++) {
         lv_obj_t *pb = lv_button_create(ui->pal_picker_win);
-        lv_obj_set_size(pb, 136, 32);
+        lv_obj_set_size(pb, ZVP_PAL_PICKER_W - 12, 32);
         style_mono_btn(pb);
         lv_obj_set_style_radius(pb, 6, 0);
-        lv_obj_set_style_pad_hor(pb, 8, 0);
+        lv_obj_set_style_pad_hor(pb, 6, 0);
         lv_obj_set_style_pad_ver(pb, 0, 0);
         lv_obj_add_event_cb(pb, on_pal_picker_item_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)i);
 
         lv_obj_t *pl = make_label(pb, "LUT", &zvp_font_zh20, ZVP_COLOR_WHITE);
-        lv_obj_set_width(pl, 120);
+        lv_obj_set_width(pl, ZVP_PAL_PICKER_W - 24);
         lv_label_set_long_mode(pl, LV_LABEL_LONG_CLIP);
         lv_obj_align(pl, LV_ALIGN_LEFT_MID, 0, 0);
         ui->pal_picker_btns[i] = pb;

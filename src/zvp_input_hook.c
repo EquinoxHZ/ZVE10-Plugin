@@ -45,12 +45,92 @@ bool zvp_input_is_ui_rotated_180(const zvp_input_state_t *st)
     return st && st->auto_flip && st->hw_flipped;
 }
 
+/* 通用长按判别状态机：>=500ms 触发 toggle_act 并吞掉事件；<500ms 松手回放暂扣事件 */
+static uint32_t process_long_press_key(bool *io_is_down,
+                                       bool *io_long_fired,
+                                       uint64_t *io_press_ms,
+                                       bool *opt_suppress_aux_up,
+                                       bool menu_visible,
+                                       bool is_press,
+                                       uint64_t now_ms,
+                                       uint32_t toggle_act,
+                                       uint32_t defer_act,
+                                       uint32_t replay_act)
+{
+    if (is_press) {
+        if (!*io_is_down) {
+            *io_is_down = true;
+            *io_long_fired = false;
+            if (opt_suppress_aux_up) {
+                *opt_suppress_aux_up = false;
+            }
+            *io_press_ms = now_ms;
+            return menu_visible ? ZVP_ACT_CONSUME_SYS : (defer_act | ZVP_ACT_CONSUME_SYS);
+        }
+        if (!*io_long_fired && (now_ms - *io_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
+            *io_long_fired = true;
+            return toggle_act | ZVP_ACT_CONSUME_SYS;
+        }
+        return ZVP_ACT_CONSUME_SYS;
+    }
+
+    bool fired = *io_long_fired;
+    uint64_t held = now_ms - *io_press_ms;
+    bool was_down = *io_is_down;
+    *io_is_down = false;
+    *io_long_fired = false;
+
+    if (fired) {
+        if (opt_suppress_aux_up) *opt_suppress_aux_up = true;
+        return ZVP_ACT_CONSUME_SYS;
+    }
+    if (was_down && held >= ZVP_C1_LONG_PRESS_MS) {
+        if (opt_suppress_aux_up) *opt_suppress_aux_up = true;
+        return toggle_act | ZVP_ACT_CONSUME_SYS;
+    }
+    if (menu_visible) {
+        if (opt_suppress_aux_up) *opt_suppress_aux_up = true;
+        return ZVP_ACT_CONSUME_SYS;
+    }
+    return was_down ? replay_act : ZVP_ACT_NONE;
+}
+
+static bool is_passthrough_hw_key(uint32_t keycode)
+{
+    /* 快门半按/全按与电源关机开关（覆盖 0x15010010..0x1501001F）在任何状态下直通原厂 */
+    return (keycode & 0xFFFFFFF0u) == ZVP_KEY_POWER ||
+           keycode == 0x15010020u || keycode == 0x15010030u ||
+           keycode == 0x15010230u || keycode == 0x15010290u;
+}
+
+static uint32_t menu_fallback_action(uint32_t keycode)
+{
+    if (is_passthrough_hw_key(keycode)) {
+        return ZVP_ACT_NONE;
+    }
+    if ((keycode & 0xFFFF0000u) == 0x15010000u ||
+        (keycode & 0xFFFF0000u) == 0x15020000u ||
+        (keycode & 0xFFFF0000u) == 0x15030000u) {
+        return ZVP_ACT_CONSUME_SYS;
+    }
+    return ZVP_ACT_NONE;
+}
+
 uint32_t zvp_input_process_key(zvp_input_state_t *st,
                                uint32_t keycode,
                                bool is_press,
                                uint64_t now_ms)
 {
     if (!st) {
+        return ZVP_ACT_NONE;
+    }
+
+    /* 电源开关/关机键最高优先级直通系统：菜单开启时顺手关闭并刷盘配置，绝不置位 CONSUME_SYS */
+    if ((keycode & 0xFFFFFFF0u) == ZVP_KEY_POWER) {
+        if (st->menu_visible) {
+            st->menu_visible = false;
+            return ZVP_ACT_CLOSE_MENU;
+        }
         return ZVP_ACT_NONE;
     }
 
@@ -86,47 +166,25 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
                 return ZVP_ACT_CONSUME_SYS;
             }
         } else {
-            /* 默认长按模式 (>=500ms 触发，按下期间先暂扣，短按松手完整回放激活原厂功能) */
-            if (is_press) {
-                if (!st->c1_is_down) {
-                    st->c1_is_down = true;
-                    st->c1_long_fired = false;
-                    st->c1_suppress_aux_up = false;
-                    st->c1_press_ms = now_ms;
-                    return st->menu_visible
-                               ? ZVP_ACT_CONSUME_SYS
-                               : (ZVP_ACT_DEFER_C1 | ZVP_ACT_CONSUME_SYS);
-                }
-                if (!st->c1_long_fired && (now_ms - st->c1_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
-                    st->c1_long_fired = true;
-                    st->menu_visible = !st->menu_visible;
-                    return ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
-                }
-                return ZVP_ACT_CONSUME_SYS;
-            } else {
-                bool fired = st->c1_long_fired;
-                uint64_t held = now_ms - st->c1_press_ms;
-                bool was_down = st->c1_is_down;
-                st->c1_is_down = false;
-                st->c1_long_fired = false;
-
-                if (fired) {
-                    st->c1_suppress_aux_up = true;
-                    return ZVP_ACT_CONSUME_SYS;
-                }
-                if (was_down && held >= ZVP_C1_LONG_PRESS_MS) {
-                    st->c1_suppress_aux_up = true;
-                    st->menu_visible = !st->menu_visible;
-                    return ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
-                }
-                if (st->menu_visible) {
-                    st->c1_suppress_aux_up = true;
-                    return ZVP_ACT_CONSUME_SYS;
-                }
-                /* 短按松手：触发回放已暂扣的按下包并放行松手事件给原厂 */
-                return was_down ? ZVP_ACT_REPLAY_C1 : ZVP_ACT_NONE;
+            uint32_t act = process_long_press_key(&st->c1_is_down, &st->c1_long_fired,
+                                                  &st->c1_press_ms, &st->c1_suppress_aux_up,
+                                                  st->menu_visible, is_press, now_ms,
+                                                  ZVP_ACT_TOGGLE_MENU, ZVP_ACT_DEFER_C1,
+                                                  ZVP_ACT_REPLAY_C1);
+            if (act & ZVP_ACT_TOGGLE_MENU) {
+                st->menu_visible = !st->menu_visible;
             }
+            return act;
         }
+    }
+
+    /* FN 键：长按 >=500ms 开关调色盘，短按回放给原厂打开 Fn 菜单 */
+    if (keycode == ZVP_KEY_FN) {
+        return process_long_press_key(&st->fn_is_down, &st->fn_long_fired,
+                                      &st->fn_press_ms, NULL,
+                                      st->menu_visible, is_press, now_ms,
+                                      ZVP_ACT_TOGGLE_PALETTE, ZVP_ACT_DEFER_FN,
+                                      ZVP_ACT_REPLAY_FN);
     }
 
     /* 菜单关闭状态下，所有方向键/确认键全部放行给相机 */
@@ -153,16 +211,7 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
             case ZVP_KEY_LEGACY_MENU:
                 return ZVP_ACT_CONSUME_SYS;
             default:
-                if (keycode == 0x15010020u || keycode == 0x15010030u ||
-                    keycode == 0x15010230u || keycode == 0x15010290u) {
-                    return ZVP_ACT_NONE;
-                }
-                if ((keycode & 0xFFFF0000u) == 0x15010000u ||
-                    (keycode & 0xFFFF0000u) == 0x15020000u ||
-                    (keycode & 0xFFFF0000u) == 0x15030000u) {
-                    return ZVP_ACT_CONSUME_SYS;
-                }
-                return ZVP_ACT_NONE;
+                return menu_fallback_action(keycode);
         }
     }
 
@@ -189,17 +238,8 @@ uint32_t zvp_input_process_key(zvp_input_state_t *st,
             /* 仅允许 C1 按键开启和关闭菜单，MENU 等按键在菜单打开期间仅做屏蔽拦截 */
             return ZVP_ACT_CONSUME_SYS;
         default:
-            /* 菜单开启期间：放行快门对焦/拍照键，拦截其余面板键和转盘以免透传触发相机原界面 ISO/EV */
-            if (keycode == 0x15010020u || keycode == 0x15010030u ||
-                keycode == 0x15010230u || keycode == 0x15010290u) {
-                return ZVP_ACT_NONE;
-            }
-            if ((keycode & 0xFFFF0000u) == 0x15010000u ||
-                (keycode & 0xFFFF0000u) == 0x15020000u ||
-                (keycode & 0xFFFF0000u) == 0x15030000u) {
-                return ZVP_ACT_CONSUME_SYS;
-            }
-            return ZVP_ACT_NONE;
+            /* 菜单开启状态下：放行快门与电源关机开关，拦截其余面板键和转盘以免透传触发原厂菜单 */
+            return menu_fallback_action(keycode);
     }
 }
 
@@ -208,15 +248,22 @@ uint32_t zvp_input_tick(zvp_input_state_t *st, uint64_t now_ms)
     if (!st) {
         return ZVP_ACT_NONE;
     }
+    uint32_t act = ZVP_ACT_NONE;
     if (st->c1_mode == ZVP_C1_MODE_LONG_PRESS &&
         st->c1_is_down && !st->c1_long_fired &&
         now_ms >= st->c1_press_ms &&
         (now_ms - st->c1_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
         st->c1_long_fired = true;
         st->menu_visible = !st->menu_visible;
-        return ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
+        act |= ZVP_ACT_TOGGLE_MENU | ZVP_ACT_CONSUME_SYS;
     }
-    return ZVP_ACT_NONE;
+    if (st->fn_is_down && !st->fn_long_fired &&
+        now_ms >= st->fn_press_ms &&
+        (now_ms - st->fn_press_ms) >= ZVP_C1_LONG_PRESS_MS) {
+        st->fn_long_fired = true;
+        act |= ZVP_ACT_TOGGLE_PALETTE | ZVP_ACT_CONSUME_SYS;
+    }
+    return act;
 }
 
 bool zvp_input_is_dial_keycode(uint32_t keycode)

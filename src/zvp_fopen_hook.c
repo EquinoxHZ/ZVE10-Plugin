@@ -25,11 +25,25 @@ static __thread int s_in_fopen_resolve = 0;
 static volatile unsigned int g_fopen_diag_count = 0;
 static volatile unsigned int g_zvp_pending_adf_load = 0;
 static volatile unsigned int g_zvp_adf_mask = 0;
+static volatile unsigned int g_zvp_audio_pin_stopped = 0;
+static volatile unsigned int g_zvp_audio_resume_seq = 0;
+static volatile unsigned int g_zvp_audio_resume_reasons = 0;
 
 void zvp_sound_hook_reset(void)
 {
     __atomic_store_n(&g_zvp_pending_adf_load, 0u, __ATOMIC_RELEASE);
     __atomic_store_n(&g_zvp_adf_mask, 0u, __ATOMIC_RELEASE);
+    __atomic_store_n(&g_zvp_audio_pin_stopped, 0u, __ATOMIC_RELEASE);
+}
+
+uint32_t zvp_sound_hook_get_resume_seq(void)
+{
+    return (uint32_t)__atomic_load_n(&g_zvp_audio_resume_seq, __ATOMIC_ACQUIRE);
+}
+
+uint32_t zvp_sound_hook_take_resume_reasons(void)
+{
+    return (uint32_t)__atomic_exchange_n(&g_zvp_audio_resume_reasons, 0u, __ATOMIC_ACQ_REL);
 }
 
 static bool path_has_substr(const char *s, const char *needle)
@@ -209,9 +223,20 @@ int _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj(void *self, unsigned int msg_id,
     unsigned char fixed_adf = 0u;
     bool is_zvp_msg = false;
 
-    if (data && (msg_id & 0x0fffffffu) == 0x0058003fu) {
-        if (len == 36u && data[0] == 0x04u && data[1] == 0x20u &&
-            data[2] == 0x01u && data[3] == 0x02u) {
+    if (data && len >= 4u && (msg_id & 0x0fffffffu) == 0x0058003fu) {
+        unsigned int cmd = ((unsigned int)data[3] << 8) | data[2];
+        bool has_zvp_adf = (__atomic_load_n(&g_zvp_adf_mask, __ATOMIC_ACQUIRE) != 0u);
+        if (data[0] == 0x00u && data[1] == 0x10u) {
+            if (cmd == 0x0002u && len >= 16u && data[8] == 5u && data[12] == 2u) {
+                /* 仅锁定 ObjSpeaker 主输出 Pin (pin=5, dir=2) Stop，避免切照片/视频模式的辅流噪声 */
+                __atomic_store_n(&g_zvp_audio_pin_stopped, 1u, __ATOMIC_RELEASE);
+            } else if ((cmd == 0x0000u || cmd == 0x0001u) &&
+                       __atomic_exchange_n(&g_zvp_audio_pin_stopped, 0u, __ATOMIC_ACQ_REL) != 0u &&
+                       has_zvp_adf) {
+                __atomic_fetch_or(&g_zvp_audio_resume_reasons, 0x01u, __ATOMIC_ACQ_REL);
+                __atomic_add_fetch(&g_zvp_audio_resume_seq, 1u, __ATOMIC_ACQ_REL);
+            }
+        } else if (len == 36u && data[0] == 0x04u && data[1] == 0x20u && cmd == 0x0201u) {
             if (self && data[26] == 1u) {
                 __atomic_store_n(&g_osalsnd_cmn_self, self, __ATOMIC_RELEASE);
                 __atomic_store_n(&g_osalsnd_0201_msg_id, msg_id, __ATOMIC_RELEASE);
@@ -231,8 +256,7 @@ int _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj(void *self, unsigned int msg_id,
                     __atomic_fetch_and(&g_zvp_adf_mask, ~(1u << adf_id), __ATOMIC_ACQ_REL);
                 }
             }
-        } else if (len == 12u && data[0] == 0x04u && data[1] == 0x20u &&
-                   data[2] == 0x04u && data[3] == 0x02u) {
+        } else if (len == 12u && data[0] == 0x04u && data[1] == 0x20u && cmd == 0x0204u) {
             /* 0x820c (0x0204) SetPerSoundVolume: 将 Backup 默认静音 (0x00) 覆盖为满音量 (0x07) */
             unsigned char adf_id = data[9];
             unsigned int mask = __atomic_load_n(&g_zvp_adf_mask, __ATOMIC_ACQUIRE);
@@ -249,13 +273,32 @@ int _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj(void *self, unsigned int msg_id,
                     fixed_adf = adf_id;
                 }
             }
-        } else if (len == 16u && data[0] == 0x04u && data[1] == 0x20u &&
-                   data[2] == 0x03u && data[3] == 0x02u) {
+        } else if (len == 16u && data[0] == 0x04u && data[1] == 0x20u && cmd == 0x0203u) {
             unsigned char adf_id = data[10];
             unsigned int mask = __atomic_load_n(&g_zvp_adf_mask, __ATOMIC_ACQUIRE);
             if (adf_id < 32u && (mask & (1u << adf_id)) != 0u) {
                 is_zvp_msg = true;
             }
+        } else if (data[0] == 0x04u && data[1] == 0x20u && has_zvp_adf) {
+            if (cmd == 0x020bu || cmd == 0x0202u) {
+                /* 暖启动 SequenceResumeSystemSound (SetDefaultVolume) 或重设音频通路 */
+                __atomic_fetch_or(&g_zvp_audio_resume_reasons, 0x02u, __ATOMIC_ACQ_REL);
+                __atomic_add_fetch(&g_zvp_audio_resume_seq, 1u, __ATOMIC_ACQ_REL);
+            } else if (cmd == 0x0301u &&
+                       __atomic_exchange_n(&g_zvp_audio_pin_stopped, 0u, __ATOMIC_ACQ_REL) != 0u) {
+                __atomic_fetch_or(&g_zvp_audio_resume_reasons, 0x01u, __ATOMIC_ACQ_REL);
+                __atomic_add_fetch(&g_zvp_audio_resume_seq, 1u, __ATOMIC_ACQ_REL);
+            }
+        }
+    } else if (data && len >= 8u && (msg_id & 0x0fffffffu) == 0x0061003cu && data[0] == 0x01u) {
+        unsigned int pool = (unsigned int)data[4] | ((unsigned int)data[5] << 8) |
+                            ((unsigned int)data[6] << 16) | ((unsigned int)data[7] << 24);
+        if (pool == 0x00214e17u &&
+            __atomic_load_n(&g_zvp_adf_mask, __ATOMIC_ACQUIRE) != 0u &&
+            __atomic_exchange_n(&g_zvp_audio_pin_stopped, 0u, __ATOMIC_ACQ_REL) != 0u) {
+            /* 电源开关从 OFF 拨回 ON 时的采集与音频管线上电重建 */
+            __atomic_fetch_or(&g_zvp_audio_resume_reasons, 0x04u, __ATOMIC_ACQ_REL);
+            __atomic_add_fetch(&g_zvp_audio_resume_seq, 1u, __ATOMIC_ACQ_REL);
         }
     }
 

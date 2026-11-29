@@ -41,8 +41,8 @@ def resolve_default_so(lang: str = "zh") -> str:
     return BUILD_SO if os.path.isfile(BUILD_SO) else PREBUILT_SO
 BACKUP_KEMCO_DIR = os.path.join(REPO_ROOT, "backups", "kemco")
 
-REMOTE_TMP_SO = "/tmp/libzve10plugin.so"
-REMOTE_PRELOAD_VAL = "/usr/tool/libmcheckb.so:/tmp/libzve10plugin.so"
+REMOTE_TMP_SO = "/log/libzve10plugin.so"
+REMOTE_PRELOAD_VAL = "/usr/tool/libmcheckb.so:/log/libzve10plugin.so"
 REMOTE_KEMCO_PATH = "/setting/kemco.txt"
 REMOTE_BOOT_GUARD = "/tmp/zvp_boot_guard"
 REMOTE_LOG_PATH = "/log/zve10plugin.log"
@@ -251,6 +251,10 @@ def stage_push_file(local_path: str, remote_path: str, file_mode: str = "0644") 
 
     res_put = run_cam(["put", local_path, stage_remote], timeout=120.0)
     if res_put.returncode != 0:
+        # --reboot 后首次直接使用 put 时 /tmp/jiritsu 可能尚未挂载 (resp=130)，先通过 sh 触发挂载再重试一次
+        run_cam(["sh", "true"], timeout=20.0)
+        res_put = run_cam(["put", local_path, stage_remote], timeout=120.0)
+    if res_put.returncode != 0:
         raise RuntimeError(
             f"通过 Jiritsu 通道上传至 {stage_remote} 失败:\n{res_put.stdout}\n{res_put.stderr}".strip()
         )
@@ -262,7 +266,7 @@ def stage_push_file(local_path: str, remote_path: str, file_mode: str = "0644") 
     q_dst = shlex.quote(remote_path)
     install_cmd = (
         f"mkdir -p {q_parent} && "
-        f"cp {q_stage} {q_tmp} && "
+        f"(cp {q_stage} {q_tmp} || (rm -f {q_tmp} {q_dst} && cp {q_stage} {q_tmp})) && "
         f"chmod {file_mode} {q_tmp} && "
         f"mv {q_tmp} {q_dst} && "
         f"sync && "
@@ -414,7 +418,7 @@ def cmd_check() -> int:
         "echo image_dev=$(cat /sys/power/image_dev 2>/dev/null || echo NONE); "
         "echo ssboot_state=$(cat /proc/ssboot/state 2>/dev/null || echo NONE); "
         "echo '--- mode & tmp files ---'; "
-        "ls -la /setting/mode/ /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
+        "ls -la /setting/mode/ /log/libzve10plugin.so /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
         "echo dmode=$(cat /setting/mode/dmode 2>/dev/null || echo NONE); "
         "echo preload=$(cat /setting/mode/preload 2>/dev/null || echo NONE); "
         "echo kemco_warm=$(grep -m1 '^warm\\.mode=' /setting/kemco.txt 2>/dev/null || echo NONE); "
@@ -462,7 +466,7 @@ def cmd_preload_status() -> int:
         "echo preload=$(cat /setting/mode/preload 2>/dev/null || echo NONE); "
         "echo kemco_warm=$(grep -m1 '^warm\\.mode=' /setting/kemco.txt 2>/dev/null || echo NONE); "
         "echo cmdline=$(cat /proc/cmdline 2>/dev/null || echo NONE); "
-        "ls -l /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
+        "ls -l /log/libzve10plugin.so /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
         "PID=$(pidof im.elf || ps | awk '/im\\.elf/{print $1; exit}'); "
         "echo IM_PID=$PID; "
         "if [ -n \"$PID\" ]; then "
@@ -502,7 +506,7 @@ def cmd_stage_tmp(so_path: str) -> int:
     print(f"通过 Jiritsu (/tmp/jiritsu 中转) 上传 {so_path} ({os.path.getsize(so_path)} B, sha256={sha[:16]}...) -> {REMOTE_TMP_SO} ...")
     try:
         stage_push_file(so_path, REMOTE_TMP_SO, file_mode="0755")
-        run_cam(["sh", f"rm -f {REMOTE_LOG_PATH}"], timeout=20.0)
+        run_cam(["sh", f"rm -f {REMOTE_LOG_PATH} /tmp/libzve10plugin.so"], timeout=20.0)
     except Exception as exc:
         print(f"[失败] 上传失败: {exc}")
         print_usb_diagnostics(str(exc))

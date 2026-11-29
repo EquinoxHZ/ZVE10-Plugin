@@ -94,6 +94,7 @@ typedef struct zvp_infra_input_event {
 } zvp_infra_input_event_t;
 
 /* 实机日志 + viewUnified2.so 0xc2c384..0xc2c848 确认的 ZV-E10 面板按键、拨轮与触摸事件常量 */
+#define ZVP_KEY_POWER                0x15010010u /* KEY_TACT_POWER (0x0002) / SLIKEY_SLI_POWER_OFF (0x01d2) 电源关机开关 */
 #define ZVP_KEY_ENTER                0x15010040u /* KEY_TACT_ENTER (0x01ac) 方向键中心 OK 键 */
 #define ZVP_KEY_UP                   0x15010050u /* KEY_TACT_UP    (0x0003) */
 #define ZVP_KEY_DOWN                 0x15010060u /* KEY_TACT_DOWN  (0x0030) */
@@ -102,6 +103,7 @@ typedef struct zvp_infra_input_event {
 #define ZVP_KEY_PLAY                 0x150100D0u /* KEY_TACT_PLAY  (0x01f7) */
 #define ZVP_KEY_DELETE               0x150100E0u /* KEY_TACT_DELETE(0x01f8) */
 #define ZVP_KEY_MENU                 0x150100F0u /* KEY_TACT_MENU  (0x01ab) */
+#define ZVP_KEY_FN                   0x15010100u /* KEY_TACT_FN    (0x7095) Fn 功能键 */
 #define ZVP_KEY_C1_DEFAULT           0x150102A0u /* 实机 C1 主事件码 */
 #define ZVP_KEY_C1_DEFOCUS_AUX       0x15010310u /* 实机 C1 伴生散焦功能码 */
 

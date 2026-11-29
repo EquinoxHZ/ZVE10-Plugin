@@ -741,6 +741,17 @@ static bool cache_matches_item(const zvp_sound_slot_cache_t *c, const zvp_sound_
     return strcmp(c->path, it->path) == 0;
 }
 
+static bool is_unused_app_slot(uint8_t slot)
+{
+    uint32_t n = (uint32_t)(sizeof(k_unused_app_slots) / sizeof(k_unused_app_slots[0]));
+    for (uint32_t i = 0u; i < n; i++) {
+        if (k_unused_app_slots[i] == slot) {
+            return true;
+        }
+    }
+    return false;
+}
+
 static bool slot_in_mgr_cache(const zvp_sound_mgr_t *mgr, uint8_t slot)
 {
     for (uint32_t i = 0u; i < ZVP_SOUND_CACHE_SLOTS; i++) {
@@ -749,6 +760,22 @@ static bool slot_in_mgr_cache(const zvp_sound_mgr_t *mgr, uint8_t slot)
         }
     }
     return false;
+}
+
+static void clear_adf_table_idx(uint8_t *sys_snd, int idx)
+{
+    if (!sys_snd || idx < 0 || idx >= (int)ZVP_SYSSND_ADF_SLOTS) {
+        return;
+    }
+    uint8_t *ent = sys_snd + ZVP_SYSSND_ADF_OFF + (uint32_t)idx * ZVP_SYSSND_ADF_STRIDE;
+    uintptr_t zero_ptr = 0u;
+    uint32_t zero_u32 = 0u;
+    memcpy(ent + 0u, &zero_ptr, sizeof(zero_ptr));
+    ent[4u] = 0u;
+    ent[5u] = 0u;
+    ent[7u] = 0u;
+    memcpy(ent + 8u, &zero_u32, sizeof(zero_u32));
+    ent[12u] = 0u;
 }
 
 static void unregist_and_clear_slot(uint8_t *sys_snd, uint8_t slot)
@@ -771,15 +798,7 @@ static void unregist_and_clear_slot(uint8_t *sys_snd, uint8_t slot)
     (void)st;
     (void)adf_id;
 #endif
-    uint8_t *ent = sys_snd + ZVP_SYSSND_ADF_OFF + (uint32_t)idx * ZVP_SYSSND_ADF_STRIDE;
-    uintptr_t zero_ptr = 0u;
-    uint32_t zero_u32 = 0u;
-    memcpy(ent + 0u, &zero_ptr, sizeof(zero_ptr));
-    ent[4u] = 0u;
-    ent[5u] = 0u;
-    ent[7u] = 0u;
-    memcpy(ent + 8u, &zero_u32, sizeof(zero_u32));
-    ent[12u] = 0u;
+    clear_adf_table_idx(sys_snd, idx);
     sound_logf("sound 卸载旧槽位完成: slot=0x%02x adf=0x%02x", (unsigned)slot, (unsigned)adf_id);
 }
 
@@ -889,7 +908,9 @@ static uint8_t pick_and_bind_slot_for_item(zvp_sound_mgr_t *mgr,
         c->slot = chosen;
         c->is_builtin = it->is_builtin;
         c->builtin_id = it->builtin_id;
-        snprintf(c->path, sizeof(c->path), "%s", it->path);
+        if (c->path != it->path) {
+            snprintf(c->path, sizeof(c->path), "%s", it->path);
+        }
         c->f0_bytes = f0_bytes;
         c->last_seq = ++mgr->cache_seq;
     }
@@ -1731,6 +1752,135 @@ void zvp_sound_reset(zvp_sound_mgr_t *mgr)
         mgr->selected_name[0] = '\0';
     }
     sound_logf("sound 全量复位完成: 已还原 SoundTable 并清除缓存文件");
+}
+
+void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const char *reason)
+{
+    uint8_t *sys_snd = __atomic_load_n(&g_sys_snd_data, __ATOMIC_ACQUIRE);
+    uint8_t old_slots[ZVP_SYSSND_ADF_SLOTS];
+    uint32_t old_cnt = 0u;
+    uint32_t sys_adf_cnt = 0u;
+
+    /* 1. 收集所有待卸载清理的插件占用非固定槽位（绝不触碰原厂 isFixed!=0 槽位） */
+    if (mgr) {
+        for (uint32_t i = 0u; i < ZVP_SOUND_CACHE_SLOTS; i++) {
+            if (mgr->slot_cache[i].occupied && is_unused_app_slot(mgr->slot_cache[i].slot)) {
+                uint8_t sl = mgr->slot_cache[i].slot;
+                bool dup = false;
+                for (uint32_t k = 0u; k < old_cnt; k++) {
+                    if (old_slots[k] == sl) { dup = true; break; }
+                }
+                if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
+                    old_slots[old_cnt++] = sl;
+                }
+            }
+        }
+    }
+    if (sys_snd) {
+        const uintptr_t tbl_start = (uintptr_t)(sys_snd + ZVP_SYSSND_TABLE_OFF);
+        const uintptr_t tbl_end = tbl_start + (size_t)ZVP_SYSSND_MAX_ID * ZVP_SYSSND_ENTRY_STRIDE;
+        for (uint32_t i = 0u; i < ZVP_SYSSND_ADF_SLOTS; i++) {
+            const uint8_t *ent = sys_snd + ZVP_SYSSND_ADF_OFF + i * ZVP_SYSSND_ADF_STRIDE;
+            uintptr_t info_addr = 0u;
+            uint32_t status = 0u;
+            memcpy(&info_addr, ent + 0u, sizeof(info_addr));
+            memcpy(&status, ent + 8u, sizeof(status));
+            if (status == 0u) {
+                continue;
+            }
+            bool is_our_dyn = false;
+            if (ent[12u] == 0u &&
+                info_addr >= tbl_start && info_addr + sizeof(uint32_t) <= tbl_end &&
+                ((info_addr - tbl_start) % ZVP_SYSSND_ENTRY_STRIDE) == 0u) {
+                uint32_t sid = *(const uint32_t *)info_addr;
+                if (sid < ZVP_SYSSND_MAX_ID &&
+                    is_unused_app_slot((uint8_t)sid) &&
+                    is_slot_bound_by_us(sys_snd, (uint8_t)sid)) {
+                    is_our_dyn = true;
+                    bool dup = false;
+                    for (uint32_t k = 0u; k < old_cnt; k++) {
+                        if (old_slots[k] == (uint8_t)sid) { dup = true; break; }
+                    }
+                    if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
+                        old_slots[old_cnt++] = (uint8_t)sid;
+                    }
+                }
+            }
+            if (!is_our_dyn) {
+                sys_adf_cnt++;
+            }
+        }
+    }
+
+    __atomic_store_n(&g_remap_active, false, __ATOMIC_RELEASE);
+#if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
+    zvp_sound_hook_reset();
+#endif
+
+    uint32_t cleared_cnt = 0u;
+    bool prep_ok = false;
+
+    if (mgr) {
+        uint8_t prev_active_slot = mgr->active_slot;
+        uint32_t prev_f0_bytes = mgr->last_f0_bytes;
+        memset(mgr->slot_cache, 0, sizeof(mgr->slot_cache));
+        mgr->prepared = false;
+        mgr->last_f0_bytes = 0u;
+        uint32_t n = (uint32_t)(sizeof(k_unused_app_slots) / sizeof(k_unused_app_slots[0]));
+        mgr->slot_cursor = (mgr->slot_cursor + 1u) % n;
+        if (k_unused_app_slots[mgr->slot_cursor] == prev_active_slot) {
+            mgr->slot_cursor = (mgr->slot_cursor + 1u) % n;
+        }
+
+        if (reprepare) {
+            /* 2. 先准备并绑定新槽位，避免“先卸旧槽、后绑新槽失败”造成槽位与声轨双重丢失 */
+            prep_ok = zvp_sound_prepare_current(mgr);
+            if (!prep_ok && prev_f0_bytes > 0u) {
+                /* 若唤醒瞬间 SD 卡尚未恢复可读，则兜底保留原 active_bin_path 并绑定新槽位 */
+                const char *out_path = mgr->active_bin_path[0] ? mgr->active_bin_path : ZVP_SOUND_ACTIVE_BIN_PATH;
+                FILE *fp = fopen(out_path, "rb");
+                if (fp) {
+                    fclose(fp);
+                    if (!mgr->scanned) {
+                        zvp_sound_scan(mgr);
+                    }
+                    if (mgr->count > 0u && mgr->selected_idx < mgr->count) {
+                        mgr->last_f0_bytes = prev_f0_bytes;
+                        mgr->last_error = 0;
+                        mgr->prepared = true;
+                        (void)pick_and_bind_slot_for_item(mgr, &mgr->items[mgr->selected_idx], prev_f0_bytes);
+                        prep_ok = true;
+                    }
+                }
+            }
+        }
+    }
+
+    /* 3. 最后释放卸载所有旧槽位（绝不误伤原厂槽位，也不清理刚绑好的新 active_slot） */
+    if (sys_snd) {
+        for (uint32_t k = 0u; k < old_cnt; k++) {
+            uint8_t sl = old_slots[k];
+            if (prep_ok && mgr && sl == mgr->active_slot) {
+                continue;
+            }
+            if (is_slot_in_adf_cache(sys_snd, sl)) {
+                unregist_and_clear_slot(sys_snd, sl);
+                cleared_cnt++;
+            }
+        }
+    }
+
+    sound_logf("sound 唤醒热重构: reason=%s adf_sys=%u old=%u cleared=%u reprepare=%d slot=0x%02x prepared=%d err=%d",
+               reason ? reason : "unknown",
+               (unsigned)sys_adf_cnt, (unsigned)old_cnt, (unsigned)cleared_cnt,
+               reprepare ? 1 : 0,
+               mgr ? (unsigned)mgr->active_slot : 0u,
+               (mgr && mgr->prepared) ? 1 : 0,
+               mgr ? (int)mgr->last_error : 0);
+    (void)reason;
+    (void)sys_adf_cnt;
+    (void)old_cnt;
+    (void)cleared_cnt;
 }
 
 static inline uint16_t read_u16_le_sound(const uint8_t *p)

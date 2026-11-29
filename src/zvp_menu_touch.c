@@ -140,6 +140,13 @@ int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe)
     return -1;
 }
 
+bool zvp_menu_touch_is_fn_grid_state(uint32_t fn_state)
+{
+    /* viewUnified4.so @ 0x22c56a / 0x231bf8 及 2.03 实机日志实证：
+     * [view_fn+0x398] == 1 表示处于 2x6 快捷瓷砖主菜单；2/3 表示已进入某项二级子选择条或滑块。 */
+    return fn_state == 1u;
+}
+
 #if defined(__arm__) && !defined(ZVP_HOST_TEST)
 
 #include <stdarg.h>
@@ -206,7 +213,7 @@ int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe)
 #define MTF_EVT_KEY_ENTER      0x15010040u
 #define MTF_EVT_KEY_RIGHT      0x15010070u
 #define MTF_EVT_KEY_LEFT       0x15010080u
-#define MTF_EVT_KEY_FN         0x150100F0u
+#define MTF_EVT_KEY_FN         0x15010100u /* 实机 KEY_TACT_FN (ZVP_KEY_FN) */
 #define MTF_MAX_TABS           6u
 #define MTF_MAX_PAGES          15u
 #define MTF_MAX_ROWS           6u
@@ -1046,29 +1053,11 @@ static uint32_t find_fn_menu_view(void)
     }
     s_mtf.cached_fn_view = 0u;
 
-    /* 1. 先从 ViewManager 已注册视图数组安全检索 */
-    uint32_t vm = get_view_mgr();
-    if (vm) {
-        int cnt = (int)rd32(vm, 0u);
-        if (cnt > 0 && cnt <= 128) {
-            uint32_t views_arr = rd32(vm, 4u);
-            if (is_valid_ptr(views_arr)) {
-                for (int i = 0; i < cnt; i++) {
-                    uint32_t vwrap = rd32(views_arr, (uint32_t)i * 4u);
-                    if (is_valid_ptr(vwrap)) {
-                        if (rd32(vwrap, 0u) == vtv && rd32(vwrap, 0x28u) == sec_vtv) {
-                            s_mtf.cached_fn_view = vwrap;
-                            return vwrap;
-                        }
-                        uint32_t inner = rd32(vwrap, 0x18u);
-                        if (is_valid_ptr(inner) && rd32(inner, 0u) == vtv && rd32(inner, 0x28u) == sec_vtv) {
-                            s_mtf.cached_fn_view = inner;
-                            return inner;
-                        }
-                    }
-                }
-            }
-        }
+    /* 1. 优先从 ViewManager 真实栈/注册表 (stack +0x24 / entries +0x20) 检索 */
+    uint32_t vm_hit = find_active_view_by_vtv(vtv, 0u);
+    if (is_valid_ptr(vm_hit) && rd32(vm_hit, 0x28u) == sec_vtv) {
+        s_mtf.cached_fn_view = vm_hit;
+        return vm_hit;
     }
 
     /* 2. 兜底仅在 /proc/self/maps 确认的已映射 [heap] 范围内降序扫描，绝不碰空洞页 */
@@ -1129,6 +1118,7 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
 
     int tile = zvp_menu_touch_fn_tile_index(x, y);
     if (tile < 0) {
+        mtf_diagf("[mtf] fn_cancel pt=(%d,%d) key=0x%x", (int)x, (int)y, (unsigned)MTF_EVT_KEY_FN);
         push_key_click(MTF_EVT_KEY_FN);
         s_mtf.last_action = ZVP_MTF_ACT_FN_CANCEL;
         s_mtf.events_handled++;
@@ -1138,15 +1128,19 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
     uint32_t view_fn = find_fn_menu_view();
     if (!view_fn || !s_mtf.view4_base) {
         s_mtf.last_err = 301u;
+        mtf_diagf("[mtf] fn err=301 pt=(%d,%d) tile=%d v4=0x%x fn=0x%x",
+                  (int)x, (int)y, tile, (unsigned)s_mtf.view4_base, (unsigned)view_fn);
+        log_vm_snapshot("fn_301", s_mtf.view4_base ? (s_mtf.view4_base + MTF_OFF_VTV_VIEW_FN) : 0u);
         return;
     }
 
-    /* 防 ISO/参数连续滑块子界面崩溃守卫：
-     * viewUnified4.so @ 0x231bf8 实证：仅当 [view_fn+0x398] 为 2 或 3 时处于 2x6 瓷砖菜单；
-     * 打开子菜单/滑块后置为 1，此时不强行向后台 ViewFnMenu 发送焦点或 Decide 动作。 */
+    /* 仅当处于 2x6 瓷砖主菜单态 ([view_fn+0x398] == 1) 时执行格间移动/Decide；
+     * 若处于二级选项条/连续滑块子界面 (state 2/3)，避免向后台网格强发切格或 Decide。 */
     uint32_t fn_state = rd32(view_fn, 0x398u);
-    if (fn_state != 2u && fn_state != 3u) {
+    if (!zvp_menu_touch_is_fn_grid_state(fn_state)) {
         s_mtf.last_err = 302u;
+        mtf_diagf("[mtf] fn err=302 pt=(%d,%d) tile=%d fn=0x%x st=%u",
+                  (int)x, (int)y, tile, (unsigned)view_fn, (unsigned)fn_state);
         return;
     }
 
@@ -1162,6 +1156,8 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
 
     uint8_t focus_active = rd8(view_fn, 0x221u);
     if (focus_active && cur_idx == target_idx) {
+        mtf_diagf("[mtf] fn_enter pt=(%d,%d) tile=%u fn=0x%x st=%u",
+                  (int)x, (int)y, (unsigned)target_idx, (unsigned)view_fn, (unsigned)fn_state);
         step_fn_action(view_fn, 4, fn_action); /* DECIDE */
         s_mtf.last_action = ZVP_MTF_ACT_FN_ENTER;
         s_mtf.events_handled++;
@@ -1181,7 +1177,13 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
 
     int dir_act = 1;
     int steps = zvp_menu_touch_fn_ring_steps(cur_idx, target_idx, &dir_act);
+    mtf_diagf("[mtf] fn_sel pt=(%d,%d) tile=%u cur=%u foc=%u steps=%d dir=%d fn=0x%x",
+              (int)x, (int)y, (unsigned)target_idx, (unsigned)cur_idx,
+              (unsigned)focus_active, steps, dir_act, (unsigned)view_fn);
     for (int k = 0; k < steps; k++) {
+        if (rd32(view_fn, 0x17Cu) == target_idx) {
+            break;
+        }
         step_fn_action(view_fn, dir_act, fn_action);
     }
     s_mtf.last_action = ZVP_MTF_ACT_FN_SELECT;
@@ -1190,11 +1192,10 @@ static void handle_fn_touch(void *system_ptr, uint32_t mouse)
 
 static uint64_t mtf_now_ms(void)
 {
-    struct timespec ts;
-    memset(&ts, 0, sizeof(ts));
 #ifdef SYS_clock_gettime
-    if (syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, &ts) == 0) {
-        return (uint64_t)ts.tv_sec * 1000u + (uint64_t)(ts.tv_nsec / 1000000L);
+    uint32_t ts[2] = { 0u, 0u }; /* 32-bit ARM EABI struct timespec，规避 __clock_gettime64 对齐偏移 */
+    if (syscall(SYS_clock_gettime, 1 /* CLOCK_MONOTONIC */, ts) == 0) {
+        return (uint64_t)ts[0] * 1000u + (uint64_t)(ts[1] / 1000000u);
     }
 #endif
     return 0u;

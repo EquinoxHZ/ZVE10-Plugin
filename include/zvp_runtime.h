@@ -101,9 +101,9 @@ void zvp_lvgl_port_push_key(zvp_lvgl_port_t *port, uint32_t lv_key);
 #define ZVP_PAL_WIN_H      258
 #define ZVP_PAL_PAD_SIZE   206
 #define ZVP_PAL_PICKER_X   230
-#define ZVP_PAL_PICKER_Y   178
-#define ZVP_PAL_PICKER_W   148
-#define ZVP_PAL_PICKER_H   242
+#define ZVP_PAL_PICKER_Y   ZVP_PAL_WIN_Y
+#define ZVP_PAL_PICKER_W   112
+#define ZVP_PAL_PICKER_H   ZVP_PAL_WIN_H
 
 typedef enum {
     ZVP_PAGE_LUT = 0,
@@ -313,6 +313,7 @@ void zvp_ui_refresh(zvp_ui_t *ui);
 void zvp_ui_switch_page(zvp_ui_t *ui, zvp_ui_page_t page);
 void zvp_ui_set_visible(zvp_ui_t *ui, bool visible);
 void zvp_ui_set_lut_fine_mode(zvp_ui_t *ui, bool enable);
+void zvp_ui_toggle_palette(zvp_ui_t *ui, const char *src);
 void zvp_ui_sync_overlay(zvp_ui_t *ui);
 bool zvp_ui_handle_nav_key(zvp_ui_t *ui, uint32_t act_mask);
 
@@ -390,6 +391,20 @@ typedef struct zvp_runtime {
     bool native_menu_touch_enabled;
     uint64_t last_shutter_trig_ms;
     zvp_shutter_burst_tracker_t shutter_burst;
+    volatile bool     power_off_seen;
+    volatile uint32_t power_resume_seq;
+    volatile uint64_t power_resume_ms;
+    uint32_t handled_power_resume_seq;
+    uint32_t handled_audio_resume_seq;
+    bool     sound_resume_armed;
+    bool     sound_resume_urgent;
+    uint32_t sound_resume_reason_mask;
+    uint64_t sound_resume_due_ms;
+    uint64_t last_sound_resume_exec_ms;
+    uint64_t last_resume_check_ms;
+    bool     has_wall_mono_diff;
+    bool     wall_mono_is_boottime;
+    int64_t  last_wall_mono_diff_ms;
     zvp_input_state_t input;
     zvp_native_bridge_t bridge;
     zvp_lvgl_port_t lvgl;
