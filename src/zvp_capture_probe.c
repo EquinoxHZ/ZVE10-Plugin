@@ -123,6 +123,23 @@ static volatile uint32_t     s_stat_drop_hash = 0u;
 static volatile uint32_t     s_stat_drop_full = 0u;
 
 static volatile int          s_osal_c_armed = 0;
+static volatile int          s_probe_enabled = 0;
+
+void zvp_capture_probe_set_enabled(bool enabled)
+{
+    __atomic_store_n(&s_probe_enabled, enabled ? 1 : 0, __ATOMIC_RELEASE);
+}
+
+bool zvp_capture_probe_is_enabled(void)
+{
+    return __atomic_load_n(&s_probe_enabled, __ATOMIC_ACQUIRE) != 0;
+}
+
+static inline bool probe_should_capture(void)
+{
+    return __atomic_load_n(&s_probe_enabled, __ATOMIC_RELAXED) != 0 &&
+           !zvp_runtime_is_bypassed();
+}
 typedef int (*fn_osal_c_msg_t)(unsigned int msg_id, void *msg);
 typedef int (*fn_osal_valloc_t)(unsigned int msg_id, void **pp_msg, unsigned int size, unsigned int wait);
 typedef int (*fn_osal_rcv_tmo_t)(unsigned int msg_id, void **pp_msg, unsigned int timeout);
@@ -302,7 +319,7 @@ int _ZN26C_DataflowInfra_StdData_YC22SetEntry_ImageSizeInfoEP35C_DataflowInfra_E
         fn = (fn_set_entry_imgsize_t)dlsym(RTLD_NEXT, "_ZN26C_DataflowInfra_StdData_YC22SetEntry_ImageSizeInfoEP35C_DataflowInfra_Entry_ImageSizeInfo");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed() && entry) {
+    if (probe_should_capture() && entry) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_IMG_INFO;
@@ -321,7 +338,7 @@ void _ZN35C_DataflowInfra_Entry_ImageSizeInfo11SetData_AllEPN19DataflowInfra_Std
         fn = (fn_set_data_all_t)dlsym(RTLD_NEXT, "_ZN35C_DataflowInfra_Entry_ImageSizeInfo11SetData_AllEPN19DataflowInfra_StdYc22PIN_YC_IMAGE_SIZE_INFOE");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed() && info) {
+    if (probe_should_capture() && info) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_DATA_ALL;
@@ -343,7 +360,7 @@ void _ZN35C_DataflowInfra_Entry_ImageSizeInfo19SetData_RecordSizeXEt(void *self,
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     if (fn) fn(self, val);
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind  = (uint8_t)ZVP_PROBE_SET_REC_X;
@@ -369,7 +386,7 @@ int _ZN17OBJAVBBCBASECLASS14CanvasSizeAcsr20CheckCanvasSizeStillEtt(void *self, 
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(self, w, h) : 0;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind  = (uint8_t)ZVP_PROBE_CHK_CANVAS;
@@ -391,7 +408,7 @@ int _ZN17OBJAVBBCBASECLASS14CanvasSizeAcsr13GetCanvasSizeEjNS0_12STILL_ASPECTEPN
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(self, size_idx, aspect, out_rect) : -1;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind   = (uint8_t)ZVP_PROBE_GET_CANVAS;
@@ -418,7 +435,7 @@ int _ZN13UtilStillSize14CheckStillSizeEPN12MprCtrlStill15_StillSizeTableEN9DefSt
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(tbl, cam_mode, rect_wh, out_ok, out_st) : 0;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind   = (uint8_t)ZVP_PROBE_CHK_STILL_SZ;
@@ -453,7 +470,7 @@ int _ZN7MprCtrl15GetStillRecInfoEPN9DefStruct13StillSizeInfoEPiS3_(uint8_t *out_
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(out_info, p1, p2) : -1;
-    if (!zvp_runtime_is_bypassed() && out_info) {
+    if (probe_should_capture() && out_info) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_GET_REC_INFO;
@@ -476,7 +493,7 @@ unsigned long _ZN5MprIf11EncodeStillEPNS_16EncodeStillParamE(void *self, uint32_
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, param) : 1ul;
-    if (!zvp_runtime_is_bypassed() && param) {
+    if (probe_should_capture() && param) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind  = (uint8_t)ZVP_PROBE_ENCODE_STILL;
@@ -503,7 +520,7 @@ unsigned long _ZN5MprIf10WriteStillEPNS_15WriteStillParamEPN3MPR9StillInfoEm(voi
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, param, info, count) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_WRITE_STILL;
@@ -576,7 +593,7 @@ unsigned long _ZN5MprIf15FlushWriteStillEPNS_20FlushWriteStillParamEm(void *self
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, param, a2) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_FLUSH_WRITE;
@@ -599,7 +616,7 @@ unsigned long _ZN5MprIf14PlayStillImageEmPNS_21PlayStillImageInParamEPNS_22PlayS
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, media, in_p, out_p) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_PLAY_IMAGE;
@@ -622,7 +639,7 @@ unsigned long _ZN9MprFileIf4OpenEPKcN3MPR8OpenModeEPPv(const char *path, uint32_
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(path, mode, out_hdl) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_FILE_OPEN;
@@ -649,7 +666,7 @@ unsigned long _ZN9MprFileIf5CloseEPvb(void *hdl, bool b)
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(hdl, b) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_FILE_CLOSE;
@@ -671,7 +688,7 @@ unsigned long _ZN5MprIf19MakeWriteStillImageEPNS_20WriteStillImageParamEPN3MPR9S
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, param, info) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_MAKE_STILL;
@@ -701,7 +718,7 @@ unsigned long _ZN5MprIf18SetTargetStillSizeEmN3MPR12StillRecTypeEm(void *self, u
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, a1, rec_type, a3) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_TGT_SZ;
@@ -724,7 +741,7 @@ unsigned long _ZN5MprIf12SetStillSizeEmPmm(void *self, unsigned long a1, unsigne
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, a1, sz_ptr, a3) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_STILL_SZ;
@@ -747,7 +764,7 @@ unsigned long _ZN5MprIf12SetRecAspectEPNS_12VAspectParamEm(void *self, uint32_t 
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, asp_prm, a2) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_REC_ASP;
@@ -768,7 +785,7 @@ static void probe_on_osal_ex(uintptr_t lr, const char *tag,
                              uint32_t msg_id, const uint8_t *data,
                              uint32_t read_len, uint32_t alloc_len)
 {
-    if (zvp_runtime_is_bypassed() || !data || read_len < 4u) {
+    if (!probe_should_capture() || !data || read_len < 4u) {
         return;
     }
     uint32_t mid_low = msg_id & 0x0FFFFFFFu;
@@ -823,7 +840,7 @@ int _ZN11ObjAvbbcCmn16OsalSndMsgGlobalEjPKhj(void *self, unsigned int msg_id, co
         fn = (fn_osalsnd_ex_t)dlsym(RTLD_NEXT, "_ZN11ObjAvbbcCmn16OsalSndMsgGlobalEjPKhj");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_capture_probe_on_osal((uintptr_t)__builtin_return_address(0), "Global", msg_id, data, len);
     }
     return fn ? fn(self, msg_id, data, len) : -1;
@@ -837,7 +854,7 @@ int _ZN11ObjAvbbcCmn18OsalSndMsgDataflowEjPKhj(void *self, unsigned int msg_id, 
         fn = (fn_osalsnd_ex_t)dlsym(RTLD_NEXT, "_ZN11ObjAvbbcCmn18OsalSndMsgDataflowEjPKhj");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_capture_probe_on_osal((uintptr_t)__builtin_return_address(0), "Dflow", msg_id, data, len);
     }
     return fn ? fn(self, msg_id, data, len) : -1;
@@ -851,7 +868,7 @@ int _ZN11ObjAvbbcCmn14OsalSndSyncMsgEjPKhj(void *self, unsigned int msg_id, cons
         fn = (fn_osalsnd_ex_t)dlsym(RTLD_NEXT, "_ZN11ObjAvbbcCmn14OsalSndSyncMsgEjPKhj");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_capture_probe_on_osal((uintptr_t)__builtin_return_address(0), "Sync", msg_id, data, len);
     }
     return fn ? fn(self, msg_id, data, len) : -1;
@@ -878,7 +895,7 @@ int _ZN26C_DataflowInfra_StdData_YC22GetEntry_ImageSizeInfoEP35C_DataflowInfra_E
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(self, entry) : -1;
-    if (!zvp_runtime_is_bypassed() && entry && rc >= 0) {
+    if (probe_should_capture() && entry && rc >= 0) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_GET_IMG_INFO;
@@ -901,7 +918,7 @@ void _ZN35C_DataflowInfra_Entry_ImageSizeInfo11GetData_AllEPN19DataflowInfra_Std
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     if (fn) fn(self, info);
-    if (!zvp_runtime_is_bypassed() && info) {
+    if (probe_should_capture() && info) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_GET_DATA_ALL;
@@ -921,7 +938,7 @@ int _ZN19DataflowInfraSender9SendASyncEjP16DataflowInfraMsg(void *self, unsigned
         fn = (fn_dflow_send_async_t)dlsym(RTLD_NEXT, "_ZN19DataflowInfraSender9SendASyncEjP16DataflowInfraMsg");
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
-    if (!zvp_runtime_is_bypassed() && msg) {
+    if (probe_should_capture() && msg) {
         uint32_t msg_type = 0u;
         uint16_t plen = 0u;
         memcpy(&msg_type, msg + 4u, sizeof(uint32_t));
@@ -956,7 +973,7 @@ int _ZN16DataflowInfraPin4SendEmtm(void *self, unsigned long a1, unsigned short 
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(self, a1, a2, a3) : -1;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_PIN_SEND;
@@ -980,7 +997,7 @@ int _ZN7MprCtrl16GetStillDataInfoEiiiiiiPN12MprCtrlStill13StillDataInfoE(
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     int rc = fn ? fn(a0, a1, a2, a3, a4, a5, out_info) : -1;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind  = (uint8_t)ZVP_PROBE_GET_DATA_INFO;
@@ -1007,7 +1024,7 @@ unsigned long _ZN5MprIf11SetExifInfoEbPN3MPR10BufferAreaE(void *self, int flag, 
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, flag, buf_area) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_SET_EXIF;
@@ -1033,7 +1050,7 @@ unsigned long _ZN5MprIf11EncodeStillEPN3MPR10RegionInfoEPNS0_5T_LTMEPNS0_17Still
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, region, ltm, meta, jpg) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_ENCODE_STILL4;
@@ -1055,7 +1072,7 @@ unsigned long _ZN5MprIf22SetStillSizeMarginSyncEmmm(void *self, unsigned long a1
         if (fn) __atomic_store_n(&real_fn, fn, __ATOMIC_RELEASE);
     }
     unsigned long rc = fn ? fn(self, a1, a2, a3) : 1ul;
-    if (!zvp_runtime_is_bypassed()) {
+    if (probe_should_capture()) {
         zvp_probe_rec_t rec;
         memset(&rec, 0, sizeof(rec));
         rec.kind = (uint8_t)ZVP_PROBE_MARGIN_SYNC;
@@ -1168,12 +1185,14 @@ int osal_snd_sync_direct(unsigned int msg_id, void *msg)
 
 static uint32_t query_osal_msg_len(const uint8_t *msg)
 {
+    static volatile int s_msg_sz_resolved = 0;
     fn_osal_msg_size_t fn = __atomic_load_n(&s_real_osal_msg_sz, __ATOMIC_ACQUIRE);
-    if (!fn) {
+    if (!fn && !__atomic_load_n(&s_msg_sz_resolved, __ATOMIC_ACQUIRE)) {
         fn = (fn_osal_msg_size_t)dlsym(RTLD_DEFAULT, "osal_msg_size");
         if (fn) {
             __atomic_store_n(&s_real_osal_msg_sz, fn, __ATOMIC_RELEASE);
         }
+        __atomic_store_n(&s_msg_sz_resolved, 1, __ATOMIC_RELEASE);
     }
     if (fn) {
         int sz = fn(msg);
@@ -1212,6 +1231,9 @@ static void inspect_rx_osal_msg(uintptr_t lr, const char *tag, uint32_t msg_id, 
     bool trig = false;
     if (cmd == ZVP_OSAL_NOTIFY_EXPOSURE) {
         trig = zvp_runtime_on_exposure_osal_msg(msg_id, msg, len, tag);
+    }
+    if (!probe_should_capture()) {
+        return;
     }
 
     zvp_probe_rec_t rec;
@@ -1373,7 +1395,7 @@ int _ZN3MWF6ObjPin4SendEjPNS_6ObjMsgE(void *self, unsigned int pin_id, void *obj
             __atomic_store_n(&s_real_mwf_pin_send, fn, __ATOMIC_RELEASE);
         }
     }
-    if (!zvp_runtime_is_bypassed() && obj_msg) {
+    if (probe_should_capture() && obj_msg) {
         fn_mwf_objmsg_u32_t get_cat = __atomic_load_n(&s_mwf_msg_get_cat, __ATOMIC_ACQUIRE);
         fn_mwf_objmsg_u32_t get_mid = __atomic_load_n(&s_mwf_msg_get_mid, __ATOMIC_ACQUIRE);
         if (!get_cat) {
@@ -1527,6 +1549,7 @@ static void format_hex48(const uint8_t *buf, size_t len, char *out, size_t cap)
 
 void zvp_capture_probe_arm_osal(void)
 {
+    zvp_capture_probe_set_enabled(true);
     if (__sync_bool_compare_and_swap(&s_osal_c_armed, 0, 1)) {
         zvp_logf("cap_probe OSAL armed (8192 hash slots ready)");
     }
@@ -1534,7 +1557,16 @@ void zvp_capture_probe_arm_osal(void)
 
 void zvp_capture_probe_drain_logs(void)
 {
-    if (!__atomic_load_n(&s_osal_c_armed, __ATOMIC_RELAXED)) {
+    static int s_probe_syms_resolved = 0;
+    if (!__atomic_load_n(&s_probe_enabled, __ATOMIC_RELAXED)) {
+        uint32_t head = __atomic_load_n(&s_ring_head, __ATOMIC_RELAXED);
+        uint32_t tail = __atomic_load_n(&s_ring_tail, __ATOMIC_ACQUIRE);
+        if (head == tail) {
+            return;
+        }
+    }
+    if (!s_probe_syms_resolved) {
+        s_probe_syms_resolved = 1;
         if (!__atomic_load_n(&s_real_osal_valloc, __ATOMIC_RELAXED)) {
             fn_osal_valloc_t f = (fn_osal_valloc_t)dlsym(RTLD_NEXT, "osal_valloc_msg_wait");
             if (f) __atomic_store_n(&s_real_osal_valloc, f, __ATOMIC_RELEASE);

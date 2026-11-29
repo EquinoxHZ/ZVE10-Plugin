@@ -525,6 +525,10 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
              zvp_gate_status_str(st), (unsigned)cur_drives,
              (unsigned long long)(now - g_rt.boot_start_ms));
 
+    if (access("/tmp/ZVP_PROBE", F_OK) == 0) {
+        zvp_capture_probe_set_enabled(true);
+    }
+
     /* 允许通过环境变量 ZVP_C1_KEY 覆盖默认 C1 键码以便探针/调试 */
     uint32_t c1_code = ZVP_KEY_C1_DEFAULT;
     const char *env_c1 = getenv("ZVP_C1_KEY");
@@ -809,11 +813,15 @@ static void process_sound_resume_if_needed(uint64_t now)
         }
 
         if (g_rt.shutter_sound_enabled && g_rt.sound.prepared) {
-            const char *bin_path = g_rt.sound.active_bin_path[0]
-                                       ? g_rt.sound.active_bin_path
-                                       : ZVP_SOUND_ACTIVE_BIN_PATH;
-            if (access(bin_path, F_OK) != 0) {
-                arm_sound_resume(now, 0x80u, true);
+            static uint64_t s_last_bin_check_ms = 0u;
+            if (s_last_bin_check_ms == 0u || now < s_last_bin_check_ms || (now - s_last_bin_check_ms) >= 2500u) {
+                s_last_bin_check_ms = now;
+                const char *bin_path = g_rt.sound.active_bin_path[0]
+                                           ? g_rt.sound.active_bin_path
+                                           : ZVP_SOUND_ACTIVE_BIN_PATH;
+                if (access(bin_path, F_OK) != 0) {
+                    arm_sound_resume(now, 0x80u, true);
+                }
             }
         }
     }
@@ -844,13 +852,11 @@ static void process_sound_resume_if_needed(uint64_t now)
     }
 }
 
-void zvp_runtime_on_animate(void)
+static void runtime_on_animate_at(uint64_t now)
 {
     if (!g_rt.plugin_active) {
         return;
     }
-
-    uint64_t now = zvp_monotonic_ms();
 
     /* 0. 处理电源开关/暖启动唤醒后自定义快门音热重载 */
     process_sound_resume_if_needed(now);
@@ -1096,22 +1102,58 @@ void zvp_runtime_on_animate(void)
     }
 
     /* 4. 仅在 UI 主线程执行 LVGL 刷新与 Sprite 提交（菜单 / 悬浮窗 / 纵横比遮罩） */
-    if ((zvp_input_has_active_overlay(&g_rt.input) ||
-         zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible)) &&
-        g_rt.lvgl.initialized) {
-        uint64_t lv_t0 = zvp_monotonic_ms();
-        zvp_lvgl_port_tick_and_render(&g_rt.lvgl);
-        if ((drained_touch || had_key_nav) && g_rt.lvgl.disp) {
-            /* 触摸/按键改变界面后当帧立即同步提交，不等待定时器对齐 */
-            lv_refr_now(g_rt.lvgl.disp);
-        }
-        if (g_rt.palette.dragging) {
-            uint32_t lv_dt = (uint32_t)(zvp_monotonic_ms() - lv_t0);
-            if (lv_dt > g_rt.ui.pal_drag_max_lvgl_ms) {
-                g_rt.ui.pal_drag_max_lvgl_ms = lv_dt;
+    bool overlay_active = zvp_input_has_active_overlay(&g_rt.input);
+    bool aspect_active = zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible);
+    if ((overlay_active || aspect_active) && g_rt.lvgl.initialized) {
+        static uint64_t s_last_static_lvgl_ms = 0u;
+        bool run_lvgl = overlay_active || aspect_need_sync || flip_pending || drained_touch || had_key_nav ||
+                        (s_last_static_lvgl_ms == 0u || (now - s_last_static_lvgl_ms) >= 100u);
+        if (run_lvgl) {
+            if (!overlay_active) {
+                s_last_static_lvgl_ms = now;
+            }
+            uint64_t lv_t0 = g_rt.palette.dragging ? zvp_monotonic_ms() : 0u;
+            zvp_lvgl_port_tick_and_render(&g_rt.lvgl);
+            if ((drained_touch || had_key_nav) && g_rt.lvgl.disp) {
+                /* 触摸/按键改变界面后当帧立即同步提交，不等待定时器对齐 */
+                lv_refr_now(g_rt.lvgl.disp);
+            }
+            if (g_rt.palette.dragging) {
+                uint32_t lv_dt = (uint32_t)(zvp_monotonic_ms() - lv_t0);
+                if (lv_dt > g_rt.ui.pal_drag_max_lvgl_ms) {
+                    g_rt.ui.pal_drag_max_lvgl_ms = lv_dt;
+                }
             }
         }
     }
+}
+
+void zvp_runtime_on_animate(void)
+{
+    runtime_on_animate_at(zvp_monotonic_ms());
+}
+
+static bool runtime_needs_fast_tick(const zvp_runtime_t *rt)
+{
+    if (!rt) {
+        return false;
+    }
+    if (zvp_input_has_active_overlay(&rt->input) ||
+        rt->input.c1_is_down || rt->input.fn_is_down ||
+        rt->lut.cfg_dirty || rt->pal_prefs_dirty_ms != 0u ||
+        rt->color_cal.cfg_dirty || rt->sound_resume_armed ||
+        rt->rec.phase == ZVP_REC_ARMED || !rt->guard_cleared) {
+        return true;
+    }
+    if (rt->wifi.enabled &&
+        (rt->wifi.state == ZVP_PATCH_WAIT_NETSVC || !rt->wifi.net_patched || !rt->wifi.caution_patched)) {
+        return true;
+    }
+    if (rt->craw.liro_installed &&
+        (rt->ui.active_page == ZVP_PAGE_2K_CRAW || rt->craw.mode != ZVP_CRAW_LIRO_BYPASS)) {
+        return true;
+    }
+    return false;
 }
 
 void zvp_runtime_ui_frame_tick(void)
@@ -1144,10 +1186,11 @@ void zvp_runtime_ui_frame_tick(void)
         bool has_pending = (g_rt.q_head != g_rt.q_tail) ||
                            (g_rt.tp_head != g_rt.tp_tail) ||
                            g_rt.touch_dirty || g_rt.flip_dirty;
-        if (has_pending || g_rt.last_anim_ms == 0u || (now - g_rt.last_anim_ms) >= 16u) {
+        uint64_t tick_interval = (has_pending || runtime_needs_fast_tick(&g_rt)) ? 16u : 100u;
+        if (has_pending || g_rt.last_anim_ms == 0u || (now - g_rt.last_anim_ms) >= tick_interval) {
             g_rt.last_anim_ms = now;
             g_rt.bridge.anim_ticks++;
-            zvp_runtime_on_animate();
+            runtime_on_animate_at(now);
         }
     }
 

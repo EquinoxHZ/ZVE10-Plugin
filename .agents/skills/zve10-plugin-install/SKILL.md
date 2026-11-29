@@ -35,7 +35,7 @@ description: >-
 
 1. **严禁并发操作 USB / `camtool`**：同一时刻只能运行一个 `probe_zve10_runtime.py` 或 `cam.py` 进程；推送、启用、重启、等待、读取日志必须**单命令严格串行**执行。
 2. **推送前必须校验 ELF ABI**：只要重新编译了 `build-arm/libzve10plugin.so`，推送前必须执行 `tools/verify_elf_abi.py` 并确认输出 `ELF/ABI/GLIBC 约束全部校验通过`（目标板仅支持 ARMv7 soft-float EABI5 与 `<= GLIBC_2.11.2`）。
-3. **禁止直接覆写内存已映射文件，禁止走 `0xff01` 直接写 2.03 文件，禁止向 `/tmp/jiritsu/libJit.so` 写插件**：切勿手动 `cam.py put` 覆写 `/tmp/libzve10plugin.so`，必须使用 `probe_zve10_runtime.py --stage-tmp`（统一通过 `/tmp/jiritsu/` 中转 + 目标目录临时文件原子 `mv`，全面兼容 2.02/2.03）；也不要试图将插件写入 `/tmp/jiritsu/libJit.so` 触发 `dlopen`，该路径被机内 Jiritsu 服务独占并会立即还原为 `440 B` 自有载荷。
+3. **禁止直接覆写内存已映射文件，禁止走 `0xff01` 直接写 2.03 文件，禁止向 `/tmp/jiritsu/libJit.so` 写插件**：切勿手动 `cam.py put` 覆写 `/log/libzve10plugin.so`，必须使用 `probe_zve10_runtime.py --stage-tmp`（推送前自动清理旧版本与历史日志，再统一通过 `/tmp/jiritsu/` 中转 + 目标目录临时文件原子 `mv`，全面兼容 2.02/2.03）；也不要试图将插件写入 `/tmp/jiritsu/libJit.so` 触发 `dlopen`，该路径被机内 Jiritsu 服务独占并会立即还原为 `440 B` 自有载荷。
 4. **先体检再启用**：首次启用前务必运行 `--check`，确认 USB / Jiritsu / `sh` 通道与 `/setting/kemco.txt` 状态正常（脚本不依赖 `od` 也不因缺失 `backup/*.bin` 中断），且原厂基线字节校验通过（`libNetService.so` 为 `90 b5 95 b0`，`CautionConfig.so` 为 `20`）。
 5. **严禁手动改写 `/setting/kemco.txt`**：如需启用冷启动 (`warm.mode=0`) 或还原暖启动 (`warm.mode=2`)，只能调用 `--enable-coldboot` / `--restore-warmboot`（内置首次原厂基线备份 `backups/kemco/kemco.txt.orig`、单字节锚点校对与写后 SHA-256 回读自动回滚保护）。
 6. **严禁制作或协助封装“一键安装包”**：
@@ -51,8 +51,8 @@ description: >-
 
 1. **自动确定界面语言（AI Agent 必选）**：
    - 本仓库预置两个版本：
-     - **简体中文版（默认）**：`prebuilt/libzve10plugin.so`（含完整中文/ASCII 字库，约 960 KB）
-     - **英文轻量版**：`prebuilt/libzve10plugin-en.so`（仅保留 ASCII 与必备摄影符号/图标，约 410 KB）
+     - **简体中文版（默认）**：`prebuilt/libzve10plugin.so`（含完整中文/ASCII 字库）
+     - **英文轻量版**：`prebuilt/libzve10plugin-en.so`（仅保留 ASCII 与必备摄影符号/图标，精简体积）
    - **选包规则**：根据当前用户对话语言自动决定（中文对话默认用 `--lang zh` / `prebuilt/libzve10plugin.so`；英文或其他非中文用户默认用 `--lang en` / `prebuilt/libzve10plugin-en.so`；若用户明确指定语言或不确定，按用户要求切换）。
 
 2. **优先使用仓库内置预编译产物**（推荐，普通用户无需安装交叉编译工具链）：
@@ -107,7 +107,7 @@ uv run python tools/probe_zve10_runtime.py --cam-py <path-to-cam.py> --check
 - `preload=` 当前状态（初次为 `NONE` 或已配置值）；
 - `verify firmware bytes on disk` 与期望字节一致（`90 b5 95 b0` 与 `20`）。
 
-### Step 3：按选定语言推送插件至相机临时区
+### Step 3：按选定语言清理旧文件与日志并推送插件到相机 `/log`
 
 ```powershell
 # 中文版（默认）：
@@ -116,17 +116,17 @@ uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
 uv run python tools/probe_zve10_runtime.py --lang en --stage-tmp
 ```
 
-确认输出末尾显示 `/tmp/libzve10plugin.so` 权限为 `-rwxr-xr-x`（中文版约 960KB，英文版约 410KB）。
+确认输出末尾显示 `[成功] 已清理旧文件与日志并安全写入 /log/libzve10plugin.so。`（支持自动先清理旧路径插件与历史日志，并通过临时文件原子替换）。
 
 ### Step 4：启用 `preload` 注入引导
 
-若 `--check` 中发现 `preload` 尚未包含 `/tmp/libzve10plugin.so`，执行：
+若 `--check` 中发现 `preload` 尚未包含 `/log/libzve10plugin.so`，执行：
 
 ```powershell
 uv run python tools/probe_zve10_runtime.py --enable-preload
 ```
 
-> 说明：该命令会执行 `change_mode.sh p /usr/tool/libmcheckb.so:/tmp/libzve10plugin.so`，不会写入只读 `/usr` 分区。
+> 说明：该命令会执行 `change_mode.sh p /usr/tool/libmcheckb.so:/log/libzve10plugin.so`，只注入相机主进程 `im.elf`，不会写入只读 `/usr` 分区或全局 `/etc/ld.so.preload`。
 
 ### Step 4.5（2.02 / 2.03 零售机开启持久加载，约 1 秒极速冷启）：切换 `warm.mode=0`
 
@@ -179,17 +179,14 @@ uv run python tools/probe_zve10_runtime.py --reboot; if ($LASTEXITCODE -eq 0) { 
 - **冷启与暖启动（WARMBOOT / WBI）判据**：
   - 使用 `--preload-status` 或 `cam.py sh` 检查 `/proc/ssboot/state` 与 `dmesg | grep -i warmboot`：
   - 若 `ssboot_state=snapshot`、`dmesg` 出现 `WARMBOOT` 或多次开关机后 `IM_PID` 恒定不变且 `LD_PRELOAD=NONE`，说明机身仍在恢复 WBI 内存快照，未执行 `bootin.elf` / `preload`。需执行 `--enable-coldboot`（或 `echo 1 > /sys/power/image_drop` 后拔电池冷启一次）使 `ssboot_state=idle`；
-  - 正常冷启加载成功后，`/proc/<IM_PID>/maps` 应可见 `/tmp/libzve10plugin.so` 映射段，`/tmp/zve10plugin.log` 出现新增运行日志。
+  - 正常冷启加载成功后，`/proc/<IM_PID>/maps` 应可见 `/log/libzve10plugin.so` 映射段，`/log/zve10plugin.log` 出现新增运行日志。
 - **配置 `dmode=3p` / `preload` 重启后被清空**：
   - 检查日志是否出现 `开机看门狗自熔断触发: ... 已自动还原mode3并清空preload`。当连续 2 次启动未能健康驻留时，插件看门狗会自动清除 `dmode`/`preload` 防止死循环；排查并解决异常后，需**先执行 `--reset-boot-guard` 清零计数器，再重新执行 `--enable-preload`**。
-- **极端兼容备选：`/etc/ld.so.preload` 注入（仅当 `dmode=3p` 链路确认失效时使用）**：
-  - 主路径始终优先使用 `--enable-preload`（`/setting/mode/dmode=3p`），因为其只注入 `im.elf` 且受 `zvp_boot_guard` 自动熔断保护；
-  - 若少数固件场景下 `dmode=3p` 无法由 `bootin.elf` 拉起，可作为兜底将 `/tmp/libzve10plugin.so` **追加**到 `/etc/ld.so.preload`（写入位于闪存 `nflasha10`）：
-    - **切勿使用 `>` 直接覆写**（以免覆盖如 `ZV-E10-Custom-LUT` 等其他共存插件条目），应先 `grep -qxF '/tmp/libzve10plugin.so' /etc/ld.so.preload || echo '/tmp/libzve10plugin.so' >> /etc/ld.so.preload`；
-    - 插件 `zvp_on_preload_init` 内置 `im.elf` 进程名门禁，其余系统进程会自动惰性跳过；但需注意 **`zvp_boot_guard` 自熔断不会自动清理 `/etc/ld.so.preload`**；
-    - 如后续需卸载此方式，必须先移除 `/etc/ld.so.preload` 中的 `/tmp/libzve10plugin.so` 行（或无其他插件时删除该文件），再执行 `echo 1 > /sys/power/image_drop` 并拔电池冷启一次使快照刷新回原厂。
+- **严禁写入 `/etc/ld.so.preload`（防变砖红线）**：
+  - 本插件仅支持通过 `--enable-preload` 配置 `/setting/mode/dmode=3p`（只注入 `im.elf`，并受 `zvp_boot_guard` 自动熔断保护）。
+  - **绝对禁止**手动或由 AI 将 `/log/libzve10plugin.so` 或其他 `.so` 写入 `/etc/ld.so.preload`：该文件会无差别注入全系统所有进程且**不受 `zvp_boot_guard` 自熔断保护**，一旦插件异常或 ABI 不匹配将导致系统关键进程崩溃甚至无法通过 USB 恢复。
 - **日志显示 `NO_LOG`**：
-  - 使用 `--preload-status` 检查是否仍为 `warm.mode=2` / `ssboot_state=snapshot`（需运行 `--enable-coldboot` 或 `image_drop` 拔电池冷启），或是否缺少 `/tmp/libzve10plugin.so`、`dmode` 非 `3p`、触发了看门狗自熔断 (`trip_count > 0`)。
+  - 使用 `--preload-status` 检查是否仍为 `warm.mode=2` / `ssboot_state=snapshot`（需运行 `--enable-coldboot` 或 `image_drop` 拔电池冷启），或是否缺少 `/log/libzve10plugin.so`、`dmode` 非 `3p`、触发了看门狗自熔断 (`trip_count > 0`)。
 - **日志显示 `卡控门禁拦截启动`**：
   - `DISABLED_NO_CARD`：请插入 SD 卡后再开机；
   - `DISABLED_KILL_FILE`：SD 卡根目录或 `/tmp/` 存在 `ZVP_OFF` 文件，删除后重启即可恢复。

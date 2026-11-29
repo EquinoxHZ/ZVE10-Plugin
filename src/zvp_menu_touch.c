@@ -289,14 +289,27 @@ static void mtf_diagf(const char *fmt, ...)
     if (n < 0) {
         return;
     }
+    bool is_err_or_boot = (strstr(msg, "err=") != NULL ||
+                           strstr(msg, "激活成功") != NULL ||
+                           strstr(msg, "pViewManager") != NULL ||
+                           strstr(msg, "vm_snap") != NULL ||
+                           strstr(msg, "slot[") != NULL ||
+                           strstr(msg, "layer[") != NULL);
+    /* 平时交互日志仅记录错误/初始化及前 24 条常规轨迹（开启 /tmp/ZVP_PROBE 时全量记录），减少频繁写 NAND 闪存 */
+    extern bool zvp_capture_probe_is_enabled(void);
+    if (!is_err_or_boot && s_diag_lines >= 24u && !zvp_capture_probe_is_enabled()) {
+        return;
+    }
     zvp_logf("%s", msg);
 
     const char *mode = ((s_diag_lines % MTF_DIAG_LOG_MAX_LINES) == 0u) ? "w" : "a";
     FILE *fp = fopen(MTF_DIAG_LOG_PATH, mode);
     if (fp) {
         fprintf(fp, "[%llu] %s\n", (unsigned long long)mtf_now_ms(), msg);
-        fflush(fp);
-        fsync(fileno(fp));
+        if (is_err_or_boot) {
+            fflush(fp);
+            fsync(fileno(fp));
+        }
         fclose(fp);
     }
     s_diag_lines++;

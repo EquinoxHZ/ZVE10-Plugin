@@ -179,6 +179,62 @@ class ProbeRuntimeTests(unittest.TestCase):
         self.assertNotIn(" od ", joined)
         self.assertIn("dd if=/usr/lib/libNetService.so", joined)
 
+    def test_cleanup_cmd_includes_all_legacy_plugins_temp_globs_and_logs(self) -> None:
+        cmd = probe._build_remote_cleanup_cmd(clear_unmapped_target=True)
+        for p in probe.REMOTE_LEGACY_SO_PATHS:
+            self.assertIn(p, cmd)
+        for p in probe.REMOTE_LOG_PATHS:
+            self.assertIn(p, cmd)
+        for g in probe.REMOTE_STALE_GLOBS:
+            self.assertIn(g, cmd)
+        self.assertIn(probe.REMOTE_TMP_SO, cmd)
+        self.assertIn("/proc/$PID/maps", cmd)
+
+    def test_stage_tmp_cleans_before_push_and_clears_logs_after(self) -> None:
+        events: list[str] = []
+
+        def fake_cleanup(clear_unmapped_target: bool = True):
+            events.append(f"clean:{clear_unmapped_target}")
+            res = mock.MagicMock()
+            res.returncode = 0
+            res.stdout = "CLEANED: /log/zve10plugin.log /tmp/libzve10plugin.so\nTARGET_MAPPED=0\n"
+            res.stderr = ""
+            return res
+
+        def fake_push(local_path: str, remote_path: str, file_mode: str = "0644") -> None:
+            events.append(f"push:{remote_path}:{file_mode}")
+
+        def fake_cleanup_logs():
+            events.append("clean_logs_after")
+            res = mock.MagicMock()
+            res.returncode = 0
+            res.stdout = ""
+            res.stderr = ""
+            return res
+
+        fd, tmp_so = tempfile.mkstemp(prefix="zvp_stage_ut_", suffix=".so")
+        os.close(fd)
+        try:
+            with open(tmp_so, "wb") as f:
+                f.write(b"\x7fELF" + b"\x00" * 64)
+            with mock.patch.object(probe, "run_verify_abi", return_value=0), \
+                 mock.patch.object(probe, "cleanup_remote_artifacts", side_effect=fake_cleanup), \
+                 mock.patch.object(probe, "stage_push_file", side_effect=fake_push), \
+                 mock.patch.object(probe, "cleanup_remote_logs", side_effect=fake_cleanup_logs):
+                rc = probe.cmd_stage_tmp(tmp_so)
+        finally:
+            os.remove(tmp_so)
+
+        self.assertEqual(rc, 0)
+        self.assertEqual(
+            events,
+            [
+                "clean:True",
+                f"push:{probe.REMOTE_TMP_SO}:0755",
+                "clean_logs_after",
+            ],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

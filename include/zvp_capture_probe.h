@@ -20,6 +20,10 @@ void zvp_capture_probe_get_stats(uint32_t *out_push, uint32_t *out_drained,
                                  uint32_t *out_drop_lock, uint32_t *out_drop_hash,
                                  uint32_t *out_drop_full, int *out_lock);
 
+/* 启用/查询只读测绘探针采样（默认关闭，以消除平时运行时的哈希/拷贝与写日志功耗） */
+void zvp_capture_probe_set_enabled(bool enabled);
+bool zvp_capture_probe_is_enabled(void);
+
 /* 在开机稳定后（如看门狗解除后）再打开底层 OSAL C 原语采集，避开开机初始化喷发 */
 void zvp_capture_probe_arm_osal(void);
 

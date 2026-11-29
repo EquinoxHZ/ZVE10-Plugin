@@ -740,6 +740,14 @@ void zvp_bridge_clear_canvas(zvp_native_bridge_t *br)
     s_obj.grm_unlock_bits(br->bmp_obj);
 }
 
+static inline uint16_t argb8888_to_rgba4444(uint32_t px)
+{
+    return (uint16_t)(((px >> 8)  & 0xF000u) |
+                      ((px >> 4)  & 0x0F00u) |
+                      ( px        & 0x00F0u) |
+                      ((px >> 28) & 0x000Fu));
+}
+
 void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
                               int32_t x1, int32_t y1,
                               int32_t x2, int32_t y2,
@@ -758,16 +766,23 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
         return;
     }
 
-    int16_t pitch_bytes = (int16_t)(ZVP_SCREEN_WIDTH * 2);
-    uintptr_t *bmp_vt = *(uintptr_t **)br->bmp_obj;
-    if (bmp_vt && bmp_vt[0x20u / sizeof(uintptr_t)]) {
-        typedef int (*fn_bmp_rowbytes_t)(void *bmp, int16_t *out_bytes);
-        fn_bmp_rowbytes_t fn_rb = (fn_bmp_rowbytes_t)bmp_vt[0x20u / sizeof(uintptr_t)];
-        int16_t rb = 0;
-        if (fn_rb(br->bmp_obj, &rb) == 0 && rb > 0) {
-            pitch_bytes = rb;
+    static void *s_cached_bmp_obj = NULL;
+    static int16_t s_cached_pitch = (int16_t)(ZVP_SCREEN_WIDTH * 2);
+    if (s_cached_bmp_obj != br->bmp_obj) {
+        int16_t detected_pitch = (int16_t)(ZVP_SCREEN_WIDTH * 2);
+        uintptr_t *bmp_vt = *(uintptr_t **)br->bmp_obj;
+        if (bmp_vt && bmp_vt[0x20u / sizeof(uintptr_t)]) {
+            typedef int (*fn_bmp_rowbytes_t)(void *bmp, int16_t *out_bytes);
+            fn_bmp_rowbytes_t fn_rb = (fn_bmp_rowbytes_t)bmp_vt[0x20u / sizeof(uintptr_t)];
+            int16_t rb = 0;
+            if (fn_rb(br->bmp_obj, &rb) == 0 && rb > 0) {
+                detected_pitch = rb;
+            }
         }
+        s_cached_pitch = detected_pitch;
+        s_cached_bmp_obj = br->bmp_obj;
     }
+    int16_t pitch_bytes = s_cached_pitch;
 
     void *bits = NULL;
     int lock_rc = s_obj.grm_lock_bits(br->bmp_obj, -1, &bits);
@@ -786,6 +801,7 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
     int32_t w = x2 - x1 + 1;
     int32_t h = y2 - y1 + 1;
     uint32_t non_zero = 0;
+    bool count_nz = (s_blit_logs <= 2u);
 
     for (int32_t row = 0; row < h; ++row) {
         const uint32_t *src_row = argb_pixels + row * buf_stride_px;
@@ -794,34 +810,55 @@ void zvp_bridge_blit_argb8888(zvp_native_bridge_t *br,
 
         if (is32) {
             uint32_t *dst_row32 = (uint32_t *)dst_row_bytes;
-            for (int32_t col = 0; col < w; ++col) {
-                uint32_t px = src_row[col];
-                if ((px >> 24) != 0u) non_zero++;
-                int32_t dst_x = rot180 ? (ZVP_SCREEN_WIDTH - 1 - (x1 + col)) : (x1 + col);
-                dst_row32[dst_x] = px;
+            if (!rot180) {
+                memcpy(dst_row32 + x1, src_row, (size_t)w * sizeof(uint32_t));
+                if (count_nz) {
+                    for (int32_t col = 0; col < w; ++col) {
+                        if ((src_row[col] >> 24) != 0u) non_zero++;
+                    }
+                }
+            } else {
+                for (int32_t col = 0; col < w; ++col) {
+                    uint32_t px = src_row[col];
+                    if (count_nz && (px >> 24) != 0u) non_zero++;
+                    dst_row32[ZVP_SCREEN_WIDTH - 1 - (x1 + col)] = px;
+                }
+            }
+        } else if (!rot180) {
+            uint16_t *dst_ptr = (uint16_t *)dst_row_bytes + x1;
+            int32_t col = 0;
+            if (col < w && (((uintptr_t)dst_ptr & 3u) != 0u)) {
+                uint16_t c = argb8888_to_rgba4444(src_row[col++]);
+                if (count_nz && c != 0u) non_zero++;
+                *dst_ptr++ = c;
+            }
+            for (; col + 1 < w; col += 2) {
+                uint32_t c0 = argb8888_to_rgba4444(src_row[col]);
+                uint32_t c1 = argb8888_to_rgba4444(src_row[col + 1]);
+                if (count_nz) {
+                    if (c0 != 0u) non_zero++;
+                    if (c1 != 0u) non_zero++;
+                }
+                *(uint32_t *)dst_ptr = (c1 << 16) | c0;
+                dst_ptr += 2;
+            }
+            if (col < w) {
+                uint16_t c = argb8888_to_rgba4444(src_row[col]);
+                if (count_nz && c != 0u) non_zero++;
+                *dst_ptr = c;
             }
         } else {
             uint16_t *dst_row16 = (uint16_t *)dst_row_bytes;
             for (int32_t col = 0; col < w; ++col) {
-                uint32_t px = src_row[col];
-                uint32_t a = (px >> 24) & 0xFFu;
-                uint32_t r = (px >> 16) & 0xFFu;
-                uint32_t g = (px >> 8)  & 0xFFu;
-                uint32_t b =  px        & 0xFFu;
-                /* Sony 16-bit RGBA4444 (0xRGBA) */
-                uint16_t rgba4444 = (uint16_t)(((r >> 4) << 12) |
-                                               ((g >> 4) << 8)  |
-                                               ((b >> 4) << 4)  |
-                                               (a >> 4));
-                if (rgba4444 != 0u) non_zero++;
-                int32_t dst_x = rot180 ? (ZVP_SCREEN_WIDTH - 1 - (x1 + col)) : (x1 + col);
-                dst_row16[dst_x] = rgba4444;
+                uint16_t rgba4444 = argb8888_to_rgba4444(src_row[col]);
+                if (count_nz && rgba4444 != 0u) non_zero++;
+                dst_row16[ZVP_SCREEN_WIDTH - 1 - (x1 + col)] = rgba4444;
             }
         }
     }
 
     s_obj.grm_unlock_bits(br->bmp_obj);
-    if (s_blit_logs <= 2u) {
+    if (count_nz) {
         zvp_logf("blit #%u done: non_zero=%u is32=%d spr_set=%p spr_inv=%p",
                  (unsigned)s_blit_logs, (unsigned)non_zero, is32,
                  (void *)s_obj.sprite_set_img, (void *)s_obj.sprite_invalidate);

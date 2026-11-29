@@ -2,15 +2,16 @@
 """
 ZV-E10 真机运行时状态与安全安装/排错工具（兼容固件 2.02 / 2.03）：
 1. --check             检查 USB / Jiritsu 通道、warm.mode 启动状态、进程映射与目标库校验字节（不依赖 od / 本地全分区 backup）
-2. --preload-status    查看 dmode、preload、kemco warm.mode、/tmp/zve10plugin.so 与 boot_guard 状态
-3. --stage-tmp         通过 Jiritsu (/tmp/jiritsu 中转) 上传 libzve10plugin.so 至 /tmp/libzve10plugin.so 并做 ABI 检查
-4. --enable-preload    配置 /setting/mode/dmode=3p 与 preload 指向 /tmp/libzve10plugin.so
-5. --enable-coldboot   先完整备份 /setting/kemco.txt 再安全将 warm.mode 切为 0（开启冷启动持久加载，约 1.1s 开机）并回读校验
-6. --restore-warmboot  将 /setting/kemco.txt 中的 warm.mode 恢复为原厂 2（暖启动镜像模式）并回读校验
-7. --disable-preload   恢复 /setting/mode 为原厂 3 并清空 preload
-8. --reset-boot-guard  清除 /tmp/zvp_boot_guard 看门狗计数器
-9. --reboot            重启相机（串行命令，避免并发）
-10. --logs             拉取 /log/zve10plugin.log 诊断日志
+2. --preload-status    查看 dmode、preload、kemco warm.mode、/log/libzve10plugin.so 与 boot_guard 状态
+3. --stage-tmp         推送前自动清理机端旧版插件、临时残留与历史日志，再通过 Jiritsu 上传 libzve10plugin.so 并做 ABI 检查
+4. --clean             单独清理机端旧版插件、临时中转残留与全部插件日志
+5. --enable-preload    配置 /setting/mode/dmode=3p 与 preload 指向 /log/libzve10plugin.so
+6. --enable-coldboot   先完整备份 /setting/kemco.txt 再安全将 warm.mode 切为 0（开启冷启动持久加载，约 1.1s 开机）并回读校验
+7. --restore-warmboot  将 /setting/kemco.txt 中的 warm.mode 恢复为原厂 2（暖启动镜像模式）并回读校验
+8. --disable-preload   恢复 /setting/mode 为原厂 3 并清空 preload
+9. --reset-boot-guard  清除 /tmp/zvp_boot_guard 看门狗计数器
+10. --reboot           重启相机（串行命令，避免并发）
+11. --logs             拉取 /log/zve10plugin.log 诊断日志
 """
 from __future__ import annotations
 
@@ -46,6 +47,33 @@ REMOTE_PRELOAD_VAL = "/usr/tool/libmcheckb.so:/log/libzve10plugin.so"
 REMOTE_KEMCO_PATH = "/setting/kemco.txt"
 REMOTE_BOOT_GUARD = "/tmp/zvp_boot_guard"
 REMOTE_LOG_PATH = "/log/zve10plugin.log"
+
+# 机端所有插件日志路径（现用 /log 与历史 /tmp 路径）
+REMOTE_LOG_PATHS = (
+    REMOTE_LOG_PATH,
+    "/log/zvp_mtf.log",
+    "/log/zvp_w0.log",
+    "/tmp/zve10plugin.log",
+    "/tmp/zvp_mtf.log",
+    "/tmp/zvp_w0.log",
+)
+
+# 历史旧路径上的插件二进制
+REMOTE_LEGACY_SO_PATHS = (
+    "/tmp/libzve10plugin.so",
+    "/tmp/zve10plugin.so",
+    "/log/zve10plugin.so",
+)
+
+# 历史中转与未完成原子写入残留通配符
+REMOTE_STALE_GLOBS = (
+    "/tmp/jiritsu/_zvp_stage_*",
+    "/tmp/jiritsu/_zvp_pull_*",
+    "/log/.*.zvp_tmp_*",
+    "/tmp/.*.zvp_tmp_*",
+    "/log/*.zvp_tmp_*",
+    "/tmp/*.zvp_tmp_*",
+)
 
 NETSVC_SO_PATH = "/usr/lib/libNetService.so"
 NETSVC_EXPECT_OFFSET = 416440
@@ -492,6 +520,69 @@ def cmd_preload_status() -> int:
     return 0
 
 
+def _build_remote_cleanup_cmd(clear_unmapped_target: bool = True) -> str:
+    """构造机端清理 POSIX sh 命令：移除旧插件、残留临时文件及全部日志；仅在未被 im.elf 映射时移除旧目标 .so。"""
+    fixed_paths = " ".join(shlex.quote(p) for p in (*REMOTE_LEGACY_SO_PATHS, *REMOTE_LOG_PATHS))
+    glob_exprs = " ".join(REMOTE_STALE_GLOBS)
+    q_dst = shlex.quote(REMOTE_TMP_SO)
+    lines = [
+        "REMOVED=''",
+        "IN_USE=0",
+        f"for p in {fixed_paths} {glob_exprs}; do "
+        "if [ -f \"$p\" ] || [ -L \"$p\" ]; then rm -f \"$p\" && REMOVED=\"$REMOVED $p\"; fi; "
+        "done",
+    ]
+    if clear_unmapped_target:
+        q_dst_regex = shlex.quote(REMOTE_TMP_SO.replace(".", "\\."))
+        lines.extend([
+            "PID=$(pidof im.elf || ps | awk '/im\\.elf/{print $1; exit}')",
+            f"if [ -n \"$PID\" ] && [ -r \"/proc/$PID/maps\" ] && grep {q_dst_regex} \"/proc/$PID/maps\" >/dev/null 2>&1; then "
+            "IN_USE=1; "
+            f"elif [ -f {q_dst} ] || [ -L {q_dst} ]; then "
+            f"rm -f {q_dst} && REMOVED=\"$REMOVED {REMOTE_TMP_SO}\"; "
+            "fi",
+        ])
+    lines.extend([
+        "sync",
+        "echo \"CLEANED:${REMOVED:- NONE}\"",
+        "echo \"TARGET_MAPPED=$IN_USE\"",
+        "df -h /log /tmp 2>/dev/null | awk 'NR>1' || true",
+    ])
+    return "; ".join(lines)
+
+
+def cleanup_remote_artifacts(clear_unmapped_target: bool = True) -> subprocess.CompletedProcess:
+    """清理相机端历史旧插件、临时残留与所有插件日志。"""
+    res = run_cam(["sh", _build_remote_cleanup_cmd(clear_unmapped_target=clear_unmapped_target)], timeout=30.0)
+    if res.returncode != 0:
+        raise RuntimeError(f"机端清理旧文件/日志失败:\n{res.stdout}\n{res.stderr}".strip())
+    return res
+
+
+def cleanup_remote_logs() -> subprocess.CompletedProcess:
+    """仅清理相机端全部插件日志（用于推送落位后清除窗口期残留旧日志）。"""
+    paths = " ".join(shlex.quote(p) for p in REMOTE_LOG_PATHS)
+    res = run_cam(["sh", f"rm -f {paths}; sync"], timeout=20.0)
+    if res.returncode != 0:
+        raise RuntimeError(f"清理机端日志失败:\n{res.stdout}\n{res.stderr}".strip())
+    return res
+
+
+def cmd_clean() -> int:
+    print("正在清理机端旧版插件、中转残留与历史日志...")
+    try:
+        res = cleanup_remote_artifacts(clear_unmapped_target=True)
+    except Exception as exc:
+        print(f"[失败] 清理失败: {exc}")
+        print_usb_diagnostics(str(exc))
+        return 1
+    out = res.stdout.strip()
+    if out:
+        print(out)
+    print("[成功] 机端旧文件与日志清理完成。")
+    return 0
+
+
 def cmd_stage_tmp(so_path: str) -> int:
     if not os.path.exists(so_path):
         print(f"错误: 找不到目标共享库 {so_path}")
@@ -503,15 +594,24 @@ def cmd_stage_tmp(so_path: str) -> int:
 
     with open(so_path, "rb") as f:
         sha = hashlib.sha256(f.read()).hexdigest()
-    print(f"通过 Jiritsu (/tmp/jiritsu 中转) 上传 {so_path} ({os.path.getsize(so_path)} B, sha256={sha[:16]}...) -> {REMOTE_TMP_SO} ...")
     try:
+        print("[1/3] 推送前清理机端旧版插件、临时残留与历史日志...")
+        clean_res = cleanup_remote_artifacts(clear_unmapped_target=True)
+        for ln in clean_res.stdout.splitlines():
+            ln_s = ln.strip()
+            if ln_s and not ln_s.startswith("[exit="):
+                print(f"      {ln_s}")
+
+        print(f"[2/3] 通过 Jiritsu (/tmp/jiritsu 中转) 上传 {so_path} ({os.path.getsize(so_path)} B, sha256={sha[:16]}...) -> {REMOTE_TMP_SO} ...")
         stage_push_file(so_path, REMOTE_TMP_SO, file_mode="0755")
-        run_cam(["sh", f"rm -f {REMOTE_LOG_PATH} /tmp/libzve10plugin.so"], timeout=20.0)
+
+        print("[3/3] 落位完成，二次清空全部插件日志以防推送窗口旧日志残留...")
+        cleanup_remote_logs()
     except Exception as exc:
-        print(f"[失败] 上传失败: {exc}")
+        print(f"[失败] 清理或上传失败: {exc}")
         print_usb_diagnostics(str(exc))
         return 1
-    print(f"[成功] 已安全写入 {REMOTE_TMP_SO}。")
+    print(f"[成功] 已清理旧文件与日志并安全写入 {REMOTE_TMP_SO}。")
     return 0
 
 
@@ -653,7 +753,8 @@ def main() -> int:
     parser.add_argument("--cam-py", default=None, help="显式指定 camtool cam.py 路径 (默认自动查找)")
     parser.add_argument("--check", action="store_true", help="检查 USB 通道、warm.mode 与固件校验字节")
     parser.add_argument("--preload-status", action="store_true", help="查看 dmode/preload/kemco/boot_guard 状态")
-    parser.add_argument("--stage-tmp", action="store_true", help="上传 .so 到 /tmp/libzve10plugin.so (兼容 2.03)")
+    parser.add_argument("--clean", action="store_true", help="清理机端旧版插件、临时残留与历史日志")
+    parser.add_argument("--stage-tmp", action="store_true", help="清理旧版与日志后原子上传 .so 到 /log/libzve10plugin.so (兼容 2.02/2.03)")
     parser.add_argument("--enable-preload", action="store_true", help="启用 preload 注入 (/setting/mode/dmode=3p)")
     parser.add_argument("--disable-preload", action="store_true", help="恢复默认模式 (/setting/mode/dmode=3)")
     parser.add_argument("--enable-coldboot", action="store_true", help="备份并切换 kemco.txt warm.mode=0 以开启冷启动持久加载")
@@ -669,6 +770,7 @@ def main() -> int:
     actions = [
         args.check,
         args.preload_status,
+        args.clean,
         args.stage_tmp,
         args.enable_preload,
         args.disable_preload,
@@ -688,6 +790,10 @@ def main() -> int:
             return rc
     if args.preload_status:
         rc = cmd_preload_status()
+        if rc != 0:
+            return rc
+    if args.clean:
+        rc = cmd_clean()
         if rc != 0:
             return rc
     if args.reset_boot_guard:

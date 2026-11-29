@@ -72,6 +72,9 @@ static void log_sound_fopen(const char *tag, const char *path, const char *actua
                             const char *mode, void *fp)
 {
 #if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
+    if (__atomic_load_n(&g_fopen_diag_count, __ATOMIC_RELAXED) >= 256u) {
+        return;
+    }
     if (!is_sound_diag_path(path) && !is_sound_diag_path(actual)) {
         return;
     }
@@ -306,7 +309,8 @@ int _ZN11ObjAvbbcCmn10OsalSndMsgEjPKhj(void *self, unsigned int msg_id,
 #if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
     zvp_capture_probe_on_osal((uintptr_t)__builtin_return_address(0), "Osal",
                               msg_id, send_data, len);
-    if (data && ((msg_id & 0x0fffffffu) == 0x0058003fu ||
+    if (__atomic_load_n(&g_osalsnd_diag_count, __ATOMIC_RELAXED) < 256u &&
+        data && ((msg_id & 0x0fffffffu) == 0x0058003fu ||
                  (msg_id & 0x0fffffffu) == 0x0061003cu) && len >= 4u) {
         unsigned int mid_low = (msg_id & 0x0fffffffu);
         unsigned int cmd = ((unsigned int)send_data[3] << 8) | send_data[2];

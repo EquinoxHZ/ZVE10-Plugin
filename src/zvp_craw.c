@@ -1264,8 +1264,13 @@ static void *craw_drainer_thread_fn(void *arg) {
     zvp_craw_ctx_t *ctx = (zvp_craw_ctx_t *)arg;
     craw_logf(ctx, "[craw] drainer thread entered");
     while (!ctx->drainer_stop) {
+        uint64_t prev_frames = ctx->frames_written;
+        uint64_t prev_audio  = ctx->clip_audio_bytes;
         (void)zvp_craw_drainer_step(ctx);
-        usleep(8000u);
+        bool active = (ctx->shm_snap.rec_state != 0u) ||
+                      (ctx->frames_written != prev_frames) ||
+                      (ctx->clip_audio_bytes != prev_audio);
+        usleep(active ? 8000u : 40000u);
     }
     (void)zvp_craw_drainer_step(ctx);
     craw_logf(ctx, "[craw] drainer thread exiting");

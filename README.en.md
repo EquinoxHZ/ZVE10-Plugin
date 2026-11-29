@@ -31,6 +31,9 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 - **🎨 Custom Film Filters (LUT) · Dual Built-In Bundles & SD Hot-Import**  
   Integrates `ZV-E10-Custom-LUT v0.2.1` presets and `v0.2.0` kernel gamma resampling fix: ships with the **18-look default bundle** (Sony + refitted Fuji RFCEX + Ricoh) plus a second built-in **Fuji 12** bundle (`RealaAce`, `Eterna`, `BleachBypass`, `Acros`) switchable without an SD card, 7-axis real-time tuning, and `ZVLOOK01` `.bin` hot-import from `ZVC\`.
 
+- **🌈 Real-Time 2D Color Palette · Style/Tone & WB Shift Floating Pad**  
+  A compact touch-draggable 2D pad in the bottom-left corner of live view with two switchable modes: **Color/Tone** (`Color` warmth/richness & `Tone` clarity/depth, `-9.0 ~ +9.0`) and **White Balance Shift** (`B-A` & `M-G`, `-9.0 ~ +9.0`). Composes directly on top of stock color or any active LUT in real time via the ISP, includes a quick side filter picker and one-tap reset, and toggles via **long-pressing `Fn` (`≥500ms`)** while keeping a short press for the stock Fn menu.
+
 - **👆 Full Native Menu, Fn & Playback Touch Control (MTF2)**  
   Brings native touch navigation to the Gen 1 ZV-E10 stock UI: stock **MENU** (tabs, page dots, swipe paging, rows, level-2 popups), **Fn** 2×6 grid, and **playback** swipe navigation, double-tap / pinch-to-zoom, and drag panning. Can be toggled on/off anytime in Settings.
 
@@ -137,7 +140,7 @@ Safety and reversibility come first. You can return to 100% stock camera behavio
 
 ## 🛠️ Installation & Developer Guide
 
-> Deployment is performed over USB using the helper tool. Because `/tmp` resides in RAM and stock `2.02 / 2.03` firmware defaults to warm-boot (`warm.mode=2`), `--enable-preload` alone will not persist across power cycles on retail `2.02/2.03` cameras. To enable ~1s persistent cold-boot loading across reboots, run `--enable-coldboot` (which backs up `/setting/kemco.txt` locally first and flips only `warm.mode` to `0` with SHA-256 verification), and revert anytime with `--restore-warmboot`.
+> Deployment is performed over USB to `/log/libzve10plugin.so` via stock `dmode=3p` (`preload`). Because stock `2.02 / 2.03` retail firmware defaults to warm-boot (`warm.mode=2`), which skips `bootin.elf` and bypasses `preload` across reboots, run `--enable-coldboot` (which backs up `/setting/kemco.txt` locally first and safely flips `warm.mode` to `0` with SHA-256 verification) for ~1s persistent cold-boot loading across reboots, and revert anytime with `--restore-warmboot`.
 
 > [!WARNING]
 > **Important USB Driver & On-Camera Prompt Notice (Windows)**:
@@ -150,7 +153,7 @@ Safety and reversibility come first. You can return to 100% stock camera behavio
 
 ### 1. Prerequisites
 - **Direct Camera Loading (No Compiler Needed)**: Install [`uv`](https://docs.astral.sh/uv/) and clone with `--recursive` (or run `git submodule update --init third_party/camtool third_party/pmca`) to fetch the bundled USB debugger and auth layer, then push either prebuilt binary:
-  - **English Lightweight Build**: [`prebuilt/libzve10plugin-en.so`](prebuilt/libzve10plugin-en.so) (strips CJK glyph bitmaps, ~410 KB)
+  - **English Lightweight Build**: [`prebuilt/libzve10plugin-en.so`](prebuilt/libzve10plugin-en.so) (strips CJK glyph bitmaps, compact footprint)
   - **Simplified Chinese Build (Default)**: [`prebuilt/libzve10plugin.so`](prebuilt/libzve10plugin.so)
 - **Building from Source (Optional)**:
   - Host tests: Linux / WSL2 (`cmake`, `gcc`)
@@ -197,7 +200,7 @@ uv run python tools/probe_zve10_runtime.py --check
 # 2. Check current preload, warm.mode, and boot guard counters (read-only)
 uv run python tools/probe_zve10_runtime.py --preload-status
 
-# 3. Push English plugin to camera /tmp (or omit/--lang zh for Chinese UI)
+# 3. Clean stale files/logs on camera and push plugin to /log/libzve10plugin.so (use --lang zh for Chinese UI)
 uv run python tools/probe_zve10_runtime.py --lang en --stage-tmp
 
 # 4. Enable preload (takes effect after reboot)

@@ -31,6 +31,9 @@
 - **🎨 自定义胶片滤镜 (LUT) · 7 项实时微调 & 双内置包/SD 热导入**  
   集成 `ZV-E10-Custom-LUT v0.2.1` 滤镜套件与 `v0.2.0` 内核重采样修复：默认内置 **18 款**（索尼 8 + 富士 RFCEX 重训 8 + 理光 2），另附 **「内置富士12」** 包（额外含 `RealaAce`、`Eterna`、`BleachBypass`、`Acros`）可免 SD 卡一键切换；支持分类筛选、7 项实时微调与 SD 卡 `ZVC\` 热导入 `ZVLOOK01` `.bin`。
 
+- **🌈 实时二维调色盘 · 色彩/色调与白平衡四维漂移 & 长按 Fn 呼出**  
+  取景左下角悬浮触控二维面板，支持 **调色盘**（`Color` 冷暖浓郁 / `Tone` 通透深沉，`-9.0 ~ +9.0`）与 **白平衡偏移**（`B-A` 蓝琥珀 / `M-G` 洋红绿，`-9.0 ~ +9.0`）双模式切换；可直接在原厂色彩或任意自定义 LUT 上实时叠加并刷入 ISP 生效，侧边支持快捷切换滤镜与一键归零，**长按 `Fn` 键（`≥500ms`）即可快速开关**（短按仍保留原厂 Fn 菜单）。
+
 - **👆 原厂菜单、Fn 与回放全界面触控 (MTF2)**  
   为第一代 ZV-E10 补全原生触控：支持原厂 **MENU 主菜单**（标签、页码点、左右滑翻页、高亮进入）、**二级弹出列表**、**Fn 2×6 快捷网格**，以及**回放单图滑动切图、双击/双指捏合缩放与拖动平移**，可在设置页随时一键开关。
 
@@ -137,7 +140,7 @@
 
 ## 🛠️ 安装与开发者说明
 
-> 现阶段通过电脑 USB 连接相机完成注入部署。`/tmp` 为内存临时盘，仅设置 `--enable-preload` 时重启会失效（且零售机 `2.02 / 2.03` 默认的 `warm.mode=2` 暖启动会跳过引导加载器）；需要开机自动持久生效并保持 ~1 秒快启时，可使用工具链提供的 `--enable-coldboot`（先备份再安全切换为 `warm.mode=0`），随时也可一键还原。
+> 现阶段通过电脑 USB 连接相机部署到 `/log/libzve10plugin.so`，由原生 `dmode=3p`（`preload`）引导加载。由于零售机 `2.02 / 2.03` 默认的 `warm.mode=2` 暖启动会跳过 `bootin.elf` 引导加载器导致重启后不生效，需要开机自动持久生效并保持 ~1 秒快启时，可使用工具链提供的 `--enable-coldboot`（先备份再安全切换为 `warm.mode=0`），随时也可一键还原。
 
 > [!WARNING]
 > **Windows 连机驱动与屏幕提示必读**：
@@ -196,7 +199,7 @@ uv run python tools/probe_zve10_runtime.py --check
 # 2. 查看当前 preload、warm.mode 与开机看门狗状态（只读）
 uv run python tools/probe_zve10_runtime.py --preload-status
 
-# 3. 上传插件到相机 /tmp（自动走 Jiritsu 通道并校验 ABI；英文版加 --lang en）
+# 3. 自动清理机端旧文件与日志，并上传插件到 /log/libzve10plugin.so（自动走 Jiritsu 通道并校验 ABI；英文版加 --lang en）
 uv run python tools/probe_zve10_runtime.py --lang zh --stage-tmp
 
 # 4. 启用原生 preload 引导（重启相机后生效）
