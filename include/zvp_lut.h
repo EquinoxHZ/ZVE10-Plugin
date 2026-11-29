@@ -137,6 +137,7 @@ typedef struct zvp_lut_platform_ops {
     size_t      default_bundle_len;
     const void *fuji12_bundle_data;
     size_t      fuji12_bundle_len;
+    int  (*remove_file)(const char *path);
 } zvp_lut_platform_ops_t;
 
 typedef struct zvp_lut_ctx {
@@ -207,6 +208,7 @@ int  zvp_lut_commit_fine_tune(zvp_lut_ctx_t *ctx);
 int  zvp_lut_cancel_fine_tune(zvp_lut_ctx_t *ctx);
 int  zvp_lut_flush_pending_cfg(zvp_lut_ctx_t *ctx);
 int  zvp_lut_shutdown_reset(zvp_lut_ctx_t *ctx);
+int  zvp_lut_full_reset(zvp_lut_ctx_t *ctx);
 
 /* 阶段 3：SD 卡 ZVLOOK01 (.bin) 扫盘校验与在线热导入/恢复默认 */
 int  zvp_lut_validate_bundle(const uint8_t *bytes, size_t size, uint32_t *out_count, uint32_t *out_digest);

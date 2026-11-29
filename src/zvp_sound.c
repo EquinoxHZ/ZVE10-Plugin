@@ -1690,14 +1690,105 @@ bool zvp_sound_play(zvp_sound_mgr_t *mgr, uint64_t now_ms)
     return play_slot_internal(mgr, now_ms);
 }
 
+static uint32_t collect_plugin_adf_slots(const zvp_sound_mgr_t *mgr,
+                                         uint8_t *sys_snd,
+                                         uint8_t out_slots[ZVP_SYSSND_ADF_SLOTS],
+                                         uint32_t *out_sys_adf_cnt)
+{
+    uint32_t old_cnt = 0u;
+    uint32_t sys_adf_cnt = 0u;
+
+    if (mgr) {
+        for (uint32_t i = 0u; i < ZVP_SOUND_CACHE_SLOTS; i++) {
+            if (mgr->slot_cache[i].occupied && is_unused_app_slot(mgr->slot_cache[i].slot)) {
+                uint8_t sl = mgr->slot_cache[i].slot;
+                bool dup = false;
+                for (uint32_t k = 0u; k < old_cnt; k++) {
+                    if (out_slots[k] == sl) { dup = true; break; }
+                }
+                if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
+                    out_slots[old_cnt++] = sl;
+                }
+            }
+        }
+    }
+    if (sys_snd) {
+        const uintptr_t tbl_start = (uintptr_t)(sys_snd + ZVP_SYSSND_TABLE_OFF);
+        const uintptr_t tbl_end = tbl_start + (size_t)ZVP_SYSSND_MAX_ID * ZVP_SYSSND_ENTRY_STRIDE;
+        for (uint32_t i = 0u; i < ZVP_SYSSND_ADF_SLOTS; i++) {
+            const uint8_t *ent = sys_snd + ZVP_SYSSND_ADF_OFF + i * ZVP_SYSSND_ADF_STRIDE;
+            uintptr_t info_addr = 0u;
+            uint32_t status = 0u;
+            memcpy(&info_addr, ent + 0u, sizeof(info_addr));
+            memcpy(&status, ent + 8u, sizeof(status));
+            if (status == 0u) {
+                continue;
+            }
+            bool is_our_dyn = false;
+            if (ent[12u] == 0u &&
+                info_addr >= tbl_start && info_addr + sizeof(uint32_t) <= tbl_end &&
+                ((info_addr - tbl_start) % ZVP_SYSSND_ENTRY_STRIDE) == 0u) {
+                uint32_t sid = *(const uint32_t *)info_addr;
+                if (sid < ZVP_SYSSND_MAX_ID &&
+                    is_unused_app_slot((uint8_t)sid) &&
+                    is_slot_bound_by_us(sys_snd, (uint8_t)sid)) {
+                    is_our_dyn = true;
+                    bool dup = false;
+                    for (uint32_t k = 0u; k < old_cnt; k++) {
+                        if (out_slots[k] == (uint8_t)sid) { dup = true; break; }
+                    }
+                    if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
+                        out_slots[old_cnt++] = (uint8_t)sid;
+                    }
+                }
+            }
+            if (!is_our_dyn) {
+                sys_adf_cnt++;
+            }
+        }
+    }
+    if (out_sys_adf_cnt) {
+        *out_sys_adf_cnt = sys_adf_cnt;
+    }
+    return old_cnt;
+}
+
+static uint32_t clear_plugin_adf_slots(uint8_t *sys_snd,
+                                       const uint8_t *slots,
+                                       uint32_t count,
+                                       bool skip_slot,
+                                       uint8_t skip_id)
+{
+    uint32_t cleared_cnt = 0u;
+    if (!sys_snd || !slots) {
+        return 0u;
+    }
+    for (uint32_t k = 0u; k < count; k++) {
+        uint8_t sl = slots[k];
+        if (skip_slot && sl == skip_id) {
+            continue;
+        }
+        if (is_slot_in_adf_cache(sys_snd, sl)) {
+            unregist_and_clear_slot(sys_snd, sl);
+            cleared_cnt++;
+        }
+    }
+    return cleared_cnt;
+}
+
 void zvp_sound_reset(zvp_sound_mgr_t *mgr)
 {
+    uint8_t *sys_snd = __atomic_load_n(&g_sys_snd_data, __ATOMIC_ACQUIRE);
+    uint8_t old_slots[ZVP_SYSSND_ADF_SLOTS];
+    uint32_t old_cnt = collect_plugin_adf_slots(mgr, sys_snd, old_slots, NULL);
+
     __atomic_store_n(&g_remap_active, false, __ATOMIC_RELEASE);
 #if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
     zvp_sound_hook_reset();
 #endif
 
-    uint8_t *sys_snd = __atomic_load_n(&g_sys_snd_data, __ATOMIC_ACQUIRE);
+    uint32_t cleared_cnt = clear_plugin_adf_slots(sys_snd, old_slots, old_cnt, false, 0u);
+
     if (sys_snd) {
         for (uint32_t slot = 0u; slot < ZVP_SYSSND_MAX_ID; ++slot) {
             if (!s_saved_slot_valid[slot]) {
@@ -1751,73 +1842,24 @@ void zvp_sound_reset(zvp_sound_mgr_t *mgr)
         mgr->selected_idx = 0u;
         mgr->selected_name[0] = '\0';
     }
-    sound_logf("sound 全量复位完成: 已还原 SoundTable 并清除缓存文件");
+    sound_logf("sound 全量复位完成: 已还原 SoundTable (adf_cleared=%u) 并清除缓存文件",
+               (unsigned)cleared_cnt);
+    (void)cleared_cnt;
 }
 
 void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const char *reason)
 {
     uint8_t *sys_snd = __atomic_load_n(&g_sys_snd_data, __ATOMIC_ACQUIRE);
     uint8_t old_slots[ZVP_SYSSND_ADF_SLOTS];
-    uint32_t old_cnt = 0u;
     uint32_t sys_adf_cnt = 0u;
-
     /* 1. 收集所有待卸载清理的插件占用非固定槽位（绝不触碰原厂 isFixed!=0 槽位） */
-    if (mgr) {
-        for (uint32_t i = 0u; i < ZVP_SOUND_CACHE_SLOTS; i++) {
-            if (mgr->slot_cache[i].occupied && is_unused_app_slot(mgr->slot_cache[i].slot)) {
-                uint8_t sl = mgr->slot_cache[i].slot;
-                bool dup = false;
-                for (uint32_t k = 0u; k < old_cnt; k++) {
-                    if (old_slots[k] == sl) { dup = true; break; }
-                }
-                if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
-                    old_slots[old_cnt++] = sl;
-                }
-            }
-        }
-    }
-    if (sys_snd) {
-        const uintptr_t tbl_start = (uintptr_t)(sys_snd + ZVP_SYSSND_TABLE_OFF);
-        const uintptr_t tbl_end = tbl_start + (size_t)ZVP_SYSSND_MAX_ID * ZVP_SYSSND_ENTRY_STRIDE;
-        for (uint32_t i = 0u; i < ZVP_SYSSND_ADF_SLOTS; i++) {
-            const uint8_t *ent = sys_snd + ZVP_SYSSND_ADF_OFF + i * ZVP_SYSSND_ADF_STRIDE;
-            uintptr_t info_addr = 0u;
-            uint32_t status = 0u;
-            memcpy(&info_addr, ent + 0u, sizeof(info_addr));
-            memcpy(&status, ent + 8u, sizeof(status));
-            if (status == 0u) {
-                continue;
-            }
-            bool is_our_dyn = false;
-            if (ent[12u] == 0u &&
-                info_addr >= tbl_start && info_addr + sizeof(uint32_t) <= tbl_end &&
-                ((info_addr - tbl_start) % ZVP_SYSSND_ENTRY_STRIDE) == 0u) {
-                uint32_t sid = *(const uint32_t *)info_addr;
-                if (sid < ZVP_SYSSND_MAX_ID &&
-                    is_unused_app_slot((uint8_t)sid) &&
-                    is_slot_bound_by_us(sys_snd, (uint8_t)sid)) {
-                    is_our_dyn = true;
-                    bool dup = false;
-                    for (uint32_t k = 0u; k < old_cnt; k++) {
-                        if (old_slots[k] == (uint8_t)sid) { dup = true; break; }
-                    }
-                    if (!dup && old_cnt < ZVP_SYSSND_ADF_SLOTS) {
-                        old_slots[old_cnt++] = (uint8_t)sid;
-                    }
-                }
-            }
-            if (!is_our_dyn) {
-                sys_adf_cnt++;
-            }
-        }
-    }
+    uint32_t old_cnt = collect_plugin_adf_slots(mgr, sys_snd, old_slots, &sys_adf_cnt);
 
     __atomic_store_n(&g_remap_active, false, __ATOMIC_RELEASE);
 #if !defined(ZVP_HOST_TEST) && !defined(_WIN32)
     zvp_sound_hook_reset();
 #endif
 
-    uint32_t cleared_cnt = 0u;
     bool prep_ok = false;
 
     if (mgr) {
@@ -1857,18 +1899,9 @@ void zvp_sound_invalidate_for_resume(zvp_sound_mgr_t *mgr, bool reprepare, const
     }
 
     /* 3. 最后释放卸载所有旧槽位（绝不误伤原厂槽位，也不清理刚绑好的新 active_slot） */
-    if (sys_snd) {
-        for (uint32_t k = 0u; k < old_cnt; k++) {
-            uint8_t sl = old_slots[k];
-            if (prep_ok && mgr && sl == mgr->active_slot) {
-                continue;
-            }
-            if (is_slot_in_adf_cache(sys_snd, sl)) {
-                unregist_and_clear_slot(sys_snd, sl);
-                cleared_cnt++;
-            }
-        }
-    }
+    uint32_t cleared_cnt = clear_plugin_adf_slots(
+        sys_snd, old_slots, old_cnt,
+        (prep_ok && mgr != NULL), mgr ? mgr->active_slot : 0u);
 
     sound_logf("sound 唤醒热重构: reason=%s adf_sys=%u old=%u cleared=%u reprepare=%d slot=0x%02x prepared=%d err=%d",
                reason ? reason : "unknown",

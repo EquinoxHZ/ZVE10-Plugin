@@ -1752,6 +1752,19 @@ static int mock_lut_atomic_write(const char *dir, const char *path, const void *
     return -22;
 }
 
+static int mock_lut_remove_file(const char *path)
+{
+    if (strcmp(path, ZVP_LUT_BUNDLE_PATH) == 0) {
+        g_mock_lut_bundle_disk_len = 0u;
+        return 0;
+    }
+    if (strcmp(path, ZVP_LUT_CFG_PATH) == 0) {
+        g_mock_lut_cfg_disk_len = 0u;
+        return 0;
+    }
+    return -2;
+}
+
 static int mock_lut_refresh_preview(int8_t req_sharpness,
                                     int8_t *io_native_sharpness,
                                     zvp_lut_preview_info_t *out_info)
@@ -2650,6 +2663,89 @@ static void test_fn_long_press_palette_and_short_replay(void)
     assert(!in.fn_is_down);
 }
 
+static void test_full_reset_completeness(void)
+{
+    /* 1. 未曾抓取过原厂 Wi-Fi 备份时，zvp_recovery_restore_backup_vals 不得盲写覆盖未知地区 NVRAM */
+    reset_mocks();
+    zvp_wifi5g_platform_ops_t pops = {
+        mock_find_base, mock_read_mem, mock_write_mem, mock_backup_read, mock_backup_write
+    };
+    g_mock_bk_nvram_go = 0x12u;
+    g_mock_bk_nvram_sta = 0x34u;
+    g_mock_bk_band_menu = 0x01u;
+    g_mock_bk_ap_pair[0] = ZVP_WIFI_BAND_24G;
+    g_mock_bk_ap_pair[1] = 11u;
+    uint8_t dummy_pair[2] = { ZVP_WIFI_BAND_24G, 6u };
+    assert(zvp_recovery_restore_backup_vals(&pops, false, 0x09u, 0x09u, 0x00u, dummy_pair) == 0);
+    assert(g_mock_bk_nvram_go == 0x12u && g_mock_bk_nvram_sta == 0x34u);
+    assert(g_mock_bk_band_menu == 0x01u && g_mock_bk_ap_pair[1] == 11u);
+
+    /* 2. zvp_lut_full_reset 彻底回退微调、pal_override、SD导入包与闪存 zvc.cfg/bundle */
+    g_mock_lut_kmod_calls = 0;
+    g_mock_lut_kmod_ret = 0;
+    g_mock_lut_kmod_loaded = false;
+    g_mock_lut_digest = 0u;
+    g_mock_lut_expect_count = 0u;
+    g_mock_lut_loaded_slots = 0u;
+    g_mock_lut_last_apply_bits = 0u;
+    g_mock_lut_last_apply_sel = 99u;
+    g_mock_lut_refresh_calls = 0;
+    g_mock_lut_hot_staging = false;
+    g_mock_lut_hot_prepared = false;
+    g_mock_lut_hot_commits = 0;
+    g_mock_lut_hot_aborts = 0;
+    g_mock_lut_force_hot_err = 0L;
+    g_mock_lut_bundle_disk_len = 0u;
+    g_mock_lut_cfg_disk_len = 0u;
+    g_mock_lut_sd_disk_len = build_test_sd_bundle(g_mock_lut_sd_disk);
+
+    zvp_lut_platform_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.init_module         = mock_lut_init_module;
+    ops.sys_write_fd        = mock_lut_sys_write;
+    ops.read_file           = mock_lut_read_file;
+    ops.atomic_write_file   = mock_lut_atomic_write;
+    ops.refresh_preview     = mock_lut_refresh_preview;
+    ops.scan_sd_bundles     = mock_lut_scan_sd;
+    ops.read_sd_file        = mock_lut_read_sd;
+    ops.remove_file         = mock_lut_remove_file;
+    ops.default_ko_data     = g_zvp_fl4_ko_blob;
+    ops.default_ko_len      = ZVP_LUT_G_ZVP_FL4_KO_BLOB_SIZE;
+    ops.default_bundle_data = g_zvp_lut_default_bundle_blob;
+    ops.default_bundle_len  = ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE;
+
+    zvp_lut_ctx_t ctx;
+    zvp_lut_init(&ctx, &ops);
+    assert(zvp_lut_boot_activate(&ctx) == 0);
+    assert(zvp_lut_select_slot(&ctx, 5u, true, true) == 0);
+    assert(zvp_lut_hot_import_bytes(&ctx, g_mock_lut_sd_disk, g_mock_lut_sd_disk_len, 1, false) == 0);
+    assert(!ctx.bundle_from_embedded && ctx.num_slots == 4u);
+    assert(zvp_lut_begin_fine_tune(&ctx, 1u) == 0);
+    assert(zvp_lut_adjust_param_step(&ctx, ZVP_LUT_PARAM_CONTRAST, 4) == 0);
+    assert(zvp_lut_commit_fine_tune(&ctx) == 0);
+
+    zvp_palette_ctx_t pal;
+    zvp_palette_init(&pal);
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_STYLE, 50, -30);
+    zvp_lut_slot_packet_t bpkt, cpkt;
+    assert(zvp_lut_get_base_slot_packet(&ctx, 1u, &bpkt));
+    zvp_palette_compose_packet(&pal, &bpkt, &cpkt);
+    assert(zvp_lut_apply_palette_override(&ctx, &cpkt, false) == 0);
+    assert(ctx.pal_override_active);
+    assert(g_mock_lut_cfg_disk_len > 0u && g_mock_lut_bundle_disk_len > 0u);
+
+    assert(zvp_lut_full_reset(&ctx) == 0);
+    assert(ctx.active_sel == 0u);
+    assert(!ctx.pal_override_active);
+    assert(ctx.bundle_from_embedded && ctx.active_embed_kind == 1u);
+    assert(ctx.num_slots == 19u);
+    assert(g_mock_lut_last_apply_sel == 0u);
+    assert(g_mock_lut_cfg_disk_len == 0u);
+    assert(g_mock_lut_bundle_disk_len == 0u);
+    assert(ctx.adjust[1].contrast == ctx.default_adjust[1].contrast);
+    assert(ctx.sharpness[1] == ZVP_LUT_SHARPNESS_NATIVE);
+}
+
 int main(void)
 {
     test_gate_logic();
@@ -2670,6 +2766,7 @@ int main(void)
     test_shutter_burst_exposure_logic();
     test_palette_and_multi_float_touch();
     test_fn_long_press_palette_and_short_replay();
+    test_full_reset_completeness();
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;
 }

@@ -260,18 +260,27 @@ static int zvp_runtime_full_reset_cb(void *user_data)
         return -1;
     }
 
-    /* 1. 回退自定义快门音效、SoundTable 原始槽位、fopen 钩子与临时音频 */
+    /* 0. 先清零延迟防抖写入与 STR 重绑待处理状态，防止复位后定时回调重新落盘或重绑 */
+    rt->lut_cfg_dirty_ms = 0u;
+    rt->pal_prefs_dirty_ms = 0u;
+    rt->sound_resume_armed = false;
+    rt->sound_resume_urgent = false;
+    rt->sound_resume_reason_mask = 0u;
+    rt->ui.lut_sd_mode = false;
+    rt->ui.pal_picker_open = false;
+
+    /* 1. 回退自定义快门音效、SoundTable 原始槽位、ADF 槽位、fopen 钩子与临时音频 */
     rt->shutter_sound_enabled = false;
     rt->mini_widget_enabled = false;
     rt->last_shutter_trig_ms = 0u;
     zvp_shutter_burst_init(&rt->shutter_burst);
     zvp_sound_reset(&rt->sound);
 
-    /* 2. 回退 2K cRAW、自定义 LUT、调色盘、屏幕校色、纵横比遮罩、输入按键模式与屏幕翻转自适应至插件默认状态 */
+    /* 2. 回退 2K cRAW、自定义 LUT（含微调与默认包）、调色盘、屏幕校色、纵横比遮罩、输入与原生触控钩子 */
     zvp_palette_init(&rt->palette);
     rt->pal_last_base_sel = 0u;
-    (void)zvp_lut_shutdown_reset(&rt->lut);
-    (void)zvp_color_cal_shutdown_reset(&rt->color_cal, true);
+    int lut_rc = zvp_lut_full_reset(&rt->lut);
+    int cal_rc = zvp_color_cal_shutdown_reset(&rt->color_cal, true);
     zvp_craw_shutdown(&rt->craw);
     zvp_aspect_reset_defaults(&rt->aspect);
     zvp_input_set_c1_mode(&rt->input, ZVP_C1_MODE_SHORT_EXCLUSIVE);
@@ -283,7 +292,11 @@ static int zvp_runtime_full_reset_cb(void *user_data)
     zvp_runtime_reset_prefs();
     zvp_ui_sync_overlay(&rt->ui);
 
-    zvp_logf("全量安全复位完成: 已清除快门音/悬浮窗/纵横比/输入配置与持久化文件");
+    if (lut_rc != 0 || cal_rc != 0) {
+        zvp_logf("全量安全复位部分失败: lut_rc=%d cal_rc=%d", lut_rc, cal_rc);
+        return -1;
+    }
+    zvp_logf("全量安全复位完成: 已清除全部内核/内存修改、配置与持久化文件");
     return 0;
 }
 
@@ -467,13 +480,20 @@ static void rollback_state_on_gate_block(zvp_gate_status_t st,
     } else if (st == ZVP_GATE_DISABLED_KILL_FILE) {
         zvp_runtime_reset_prefs();
         (void)unlink(ZVP_CAL_CFG_PATH);
+        (void)unlink(ZVP_LUT_CFG_PATH);
+        (void)unlink(ZVP_LUT_BUNDLE_PATH);
     } else if (st == ZVP_GATE_DISABLED_UNINSTALL) {
         zvp_runtime_reset_prefs();
         (void)unlink(ZVP_CAL_CFG_PATH);
+        (void)unlink(ZVP_LUT_CFG_PATH);
+        (void)unlink(ZVP_LUT_BUNDLE_PATH);
         bool un_ok = zvp_boot_guard_disable_preload(
             &s_bg_ops, ZVP_MODE_DMODE_PATH, ZVP_MODE_PRELOAD_PATH);
         (void)unlink(ZVP_BOOT_GUARD_PATH);
-        zvp_logf("ZVP_UNINSTALL 一键卸载: ok=%d (已还原 dmode=3 与 preload 空)", un_ok ? 1 : 0);
+        (void)unlink("/log/libzve10plugin.so");
+        (void)unlink("/log/zvp_mtf.log");
+        (void)unlink("/log/zvp_w0.log");
+        zvp_logf("ZVP_UNINSTALL 一键卸载: ok=%d (已还原 dmode=3、preload 空及清除配置与插件本体)", un_ok ? 1 : 0);
     }
 }
 

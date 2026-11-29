@@ -157,13 +157,13 @@ int zvp_recovery_restore_backup_vals(const zvp_wifi5g_platform_ops_t *ops,
                                      uint8_t orig_band_menu,
                                      const uint8_t orig_ap_ch_band[2])
 {
-    if (!ops || !ops->backup_write) {
+    if (!ops || !ops->backup_write || !backup_initialized) {
         return 0;
     }
     int rc_bk = 0;
     uint8_t orig_pair[2];
     orig_pair[0] = ZVP_WIFI_BAND_24G;
-    orig_pair[1] = (backup_initialized && orig_ap_ch_band &&
+    orig_pair[1] = (orig_ap_ch_band &&
                     orig_ap_ch_band[0] == ZVP_WIFI_BAND_24G &&
                     orig_ap_ch_band[1] != 0x00u)
                        ? orig_ap_ch_band[1]

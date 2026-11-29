@@ -1501,19 +1501,15 @@ static void encode_thumb_abs_branch(uint8_t out[12], uintptr_t target)
     out[8] = 0x00u; out[9] = 0xBFu; out[10] = 0x00u; out[11] = 0xBFu;
 }
 
-int zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops)
+static int install_mtf_inline_hooks(void)
 {
-    if (s_mtf.initialized) {
-        return s_mtf.hooks_installed ? 0 : -1;
-    }
-    if (!ops || !ops->find_module_base || !ops->read_mem || !ops->write_mem) {
+    if (!s_mtf.initialized || !s_mtf.ops.find_module_base ||
+        !s_mtf.ops.read_mem || !s_mtf.ops.write_mem) {
         return -1;
     }
-
-    memset(&s_mtf, 0, sizeof(s_mtf));
-    s_mtf.ops = *ops;
-    s_mtf.enabled = true;
-    s_mtf.initialized = true;
+    if (s_mtf.hooks_installed) {
+        return 0;
+    }
 
     refresh_dynamic_bases();
     if (!s_mtf.lib_base || !s_mtf.view2_base || !s_mtf.caution_base) {
@@ -1579,8 +1575,30 @@ int zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops)
     return 0;
 }
 
+int zvp_menu_touch_init(const zvp_menu_touch_ops_t *ops)
+{
+    if (s_mtf.initialized) {
+        return s_mtf.hooks_installed ? 0 : -1;
+    }
+    if (!ops || !ops->find_module_base || !ops->read_mem || !ops->write_mem) {
+        return -1;
+    }
+
+    memset(&s_mtf, 0, sizeof(s_mtf));
+    s_mtf.ops = *ops;
+    s_mtf.enabled = true;
+    s_mtf.initialized = true;
+    return install_mtf_inline_hooks();
+}
+
 void zvp_menu_touch_set_enabled(bool enabled)
 {
+    if (enabled && s_mtf.initialized && !s_mtf.hooks_installed) {
+        if (install_mtf_inline_hooks() != 0) {
+            s_mtf.enabled = false;
+            return;
+        }
+    }
     s_mtf.enabled = enabled;
 }
 

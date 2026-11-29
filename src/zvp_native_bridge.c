@@ -1703,6 +1703,17 @@ static int lut_plat_scan_sd_bundles(zvp_lut_sd_item_t *out_items, uint32_t max_i
     return 0;
 }
 
+static int plat_remove_file(const char *path)
+{
+    if (!path || !path[0]) {
+        return -EINVAL;
+    }
+    if (unlink(path) != 0 && errno != ENOENT) {
+        return -(errno > 0 ? errno : EIO);
+    }
+    return 0;
+}
+
 int zvp_bridge_init_lut_ops(zvp_lut_platform_ops_t *out_lut_ops)
 {
     if (!out_lut_ops) {
@@ -1722,17 +1733,7 @@ int zvp_bridge_init_lut_ops(zvp_lut_platform_ops_t *out_lut_ops)
     out_lut_ops->default_bundle_len  = ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE;
     out_lut_ops->fuji12_bundle_data  = g_zvp_lut_fuji12_bundle_blob;
     out_lut_ops->fuji12_bundle_len   = ZVP_LUT_G_ZVP_LUT_FUJI12_BUNDLE_BLOB_SIZE;
-    return 0;
-}
-
-static int cal_plat_remove_file(const char *path)
-{
-    if (!path || !path[0]) {
-        return -EINVAL;
-    }
-    if (unlink(path) != 0 && errno != ENOENT) {
-        return -(errno > 0 ? errno : EIO);
-    }
+    out_lut_ops->remove_file         = plat_remove_file;
     return 0;
 }
 
@@ -1746,7 +1747,7 @@ int zvp_bridge_init_color_cal_ops(zvp_color_cal_platform_ops_t *out_ops)
     out_ops->phys_write        = craw_phys_write;
     out_ops->read_file         = lut_plat_read_file;
     out_ops->atomic_write_file = lut_plat_atomic_write_file;
-    out_ops->remove_file       = cal_plat_remove_file;
+    out_ops->remove_file       = plat_remove_file;
     return 0;
 }
 

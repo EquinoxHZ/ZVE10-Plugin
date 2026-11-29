@@ -986,7 +986,7 @@ int zvp_lut_flush_pending_cfg(zvp_lut_ctx_t *ctx)
     return save_cfg_to_disk(ctx);
 }
 
-int zvp_lut_shutdown_reset(zvp_lut_ctx_t *ctx)
+static int lut_reset_kernel_to_stock(zvp_lut_ctx_t *ctx)
 {
     if (!ctx || !ctx->initialized) {
         return 0;
@@ -995,17 +995,91 @@ int zvp_lut_shutdown_reset(zvp_lut_ctx_t *ctx)
     ctx->cfg_dirty = false;
     if (!ctx->kmod_loaded) {
         ctx->active_sel = 0u;
-        if (ctx->ops.atomic_write_file) {
-            (void)save_cfg_to_disk(ctx);
-        }
+        ctx->pal_override_active = false;
         return 0;
     }
     int rc = apply_kernel_selection(ctx, 0u);
     ctx->active_sel = 0u;
     refresh_preview_if_needed(ctx, 0u);
+    return rc;
+}
+
+int zvp_lut_shutdown_reset(zvp_lut_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized) {
+        return 0;
+    }
+    int rc = lut_reset_kernel_to_stock(ctx);
     if (ctx->ops.atomic_write_file) {
         (void)save_cfg_to_disk(ctx);
     }
+    return rc;
+}
+
+int zvp_lut_full_reset(zvp_lut_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized) {
+        return 0;
+    }
+    int rc = lut_reset_kernel_to_stock(ctx);
+
+    /* 恢复内置默认 18 款包与全槽位默认微调/锐度 */
+    if ((!ctx->bundle_from_embedded || ctx->active_embed_kind != 1u) &&
+        ctx->ops.default_bundle_data && ctx->ops.default_bundle_len >= ZVP_LUT_BUNDLE_HEADER) {
+        uint32_t def_cnt = 0u;
+        uint32_t def_dig = 0u;
+        if (zvp_lut_validate_bundle((const uint8_t *)ctx->ops.default_bundle_data,
+                                    ctx->ops.default_bundle_len, &def_cnt, &def_dig) == 0) {
+            if (ctx->kmod_loaded && ctx->catalog_uploaded && ctx->ops.sys_write_fd) {
+                uint32_t old_d = ctx->kernel_catalog_digest ? ctx->kernel_catalog_digest : ctx->bundle_digest;
+                long hrc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_BEGIN | def_cnt, (uintptr_t)old_d);
+                if (hrc == 0) {
+                    hrc = upload_packets_to_kernel(ctx, (const uint8_t *)ctx->ops.default_bundle_data, def_cnt);
+                }
+                if (hrc == 0) {
+                    zvp_lut_adjust_t zadj;
+                    memset(&zadj, 0, sizeof(zadj));
+                    zadj.strength10 = 10u;
+                    hrc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_SELECT | 0u,
+                                      (uintptr_t)zvp_lut_pack_adjust(zadj));
+                }
+                if (hrc == 0) {
+                    hrc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_COMMIT, (uintptr_t)def_dig);
+                }
+                if (hrc == 0) {
+                    ctx->kernel_catalog_digest = def_dig;
+                    ctx->pal_override_active = false;
+                } else {
+                    (void)catalog_cmd(ctx, ZVP_LUT_CAT_HOT_ABORT, 0u);
+                    ctx->catalog_uploaded = false;
+                    ctx->kernel_catalog_digest = 0u;
+                    if (rc == 0) {
+                        rc = (int)hrc;
+                    }
+                }
+            }
+            if (parse_bundle_into_ctx(ctx, (const uint8_t *)ctx->ops.default_bundle_data,
+                                      ctx->ops.default_bundle_len) == 0) {
+                ctx->bundle_from_embedded = true;
+                ctx->active_embed_kind = 1u;
+            }
+        }
+    }
+
+    for (uint32_t i = 0u; i < ZVP_LUT_NUM_SLOTS; i++) {
+        ctx->adjust[i] = ctx->default_adjust[i];
+        ctx->sharpness[i] = ZVP_LUT_SHARPNESS_NATIVE;
+    }
+    ctx->active_sel = 0u;
+    ctx->fine_editing = false;
+    ctx->fine_sel = 0u;
+    ctx->cfg_dirty = false;
+
+    if (ctx->ops.remove_file) {
+        (void)ctx->ops.remove_file(ZVP_LUT_CFG_PATH);
+        (void)ctx->ops.remove_file(ZVP_LUT_BUNDLE_PATH);
+    }
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s", ZVP_TR("已恢复出厂 LUT 与默认包", "LUT & bundle reset to stock"));
     return rc;
 }
 

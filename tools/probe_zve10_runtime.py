@@ -546,7 +546,7 @@ def _build_remote_cleanup_cmd(clear_unmapped_target: bool = True) -> str:
         "sync",
         "echo \"CLEANED:${REMOVED:- NONE}\"",
         "echo \"TARGET_MAPPED=$IN_USE\"",
-        "df -h /log /tmp 2>/dev/null | awk 'NR>1' || true",
+        "df -h /log /tmp 2>/dev/null || true",
     ])
     return "; ".join(lines)
 
