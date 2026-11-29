@@ -8,6 +8,7 @@
 #include "zvp_craw.h"
 #include "zvp_lut.h"
 #include "zvp_color_cal.h"
+#include "zvp_palette.h"
 #include "zvp_menu_touch.h"
 #include "lvgl.h"
 
@@ -93,6 +94,16 @@ void zvp_lvgl_port_push_key(zvp_lvgl_port_t *port, uint32_t lv_key);
 #define ZVP_MINI_WIDGET_Y 10
 #define ZVP_MINI_WIDGET_W 252
 #define ZVP_MINI_WIDGET_H 46
+
+#define ZVP_PAL_WIN_X      8
+#define ZVP_PAL_WIN_Y      162
+#define ZVP_PAL_WIN_W      216
+#define ZVP_PAL_WIN_H      258
+#define ZVP_PAL_PAD_SIZE   206
+#define ZVP_PAL_PICKER_X   230
+#define ZVP_PAL_PICKER_Y   178
+#define ZVP_PAL_PICKER_W   148
+#define ZVP_PAL_PICKER_H   242
 
 typedef enum {
     ZVP_PAGE_LUT = 0,
@@ -206,9 +217,49 @@ typedef struct zvp_ui {
     lv_obj_t *badge_native_touch;
     lv_obj_t *lbl_native_touch_badge;
     lv_obj_t *lbl_native_touch_state;
+    lv_obj_t *btn_palette_card;
+    lv_obj_t *badge_palette;
+    lv_obj_t *lbl_palette_badge;
+    lv_obj_t *lbl_palette_state;
     lv_obj_t *btn_recovery;
     lv_obj_t *lbl_recovery;
     lv_obj_t *lbl_gate_info;
+
+    /* 拍摄界面左下角极简双模式调色盘悬浮窗与双击快捷滤镜弹窗 */
+    lv_obj_t *pal_win;
+    lv_obj_t *btn_pal_mode;
+    lv_obj_t *lbl_pal_mode;
+    lv_obj_t *btn_pal_filter;
+    lv_obj_t *lbl_pal_filter;
+    lv_obj_t *btn_pal_reset;
+    lv_obj_t *pal_box;
+    lv_obj_t *pal_quads[4];
+    lv_obj_t *pal_axis_lbls[4];
+    lv_obj_t *pal_line_h;
+    lv_obj_t *pal_line_v;
+    lv_obj_t *pal_dot;
+    lv_obj_t *pal_picker_win;
+    lv_obj_t *pal_picker_btns[ZVP_LUT_NUM_SLOTS];
+    bool      pal_picker_open;
+    bool      pal_vis_valid;
+    uint8_t   pal_vis_mode;
+    uint32_t  pal_vis_sel;
+    bool      pal_vis_picker_open;
+    int16_t   pal_vis_dot_x;
+    int16_t   pal_vis_dot_y;
+    uint64_t  pal_pad_tap_ms;
+    int16_t   pal_pad_tap_x;
+    int16_t   pal_pad_tap_y;
+    bool      pal_pad_moved;
+    uint64_t  pal_drag_start_ms;
+    uint32_t  pal_drag_tp_cnt;
+    uint32_t  pal_drag_anim_cnt;
+    uint32_t  pal_drag_sync_cnt;
+    uint32_t  pal_drag_max_lut_ms;
+    uint32_t  pal_drag_max_lvgl_ms;
+    uint32_t  pal_drag_max_blit_ms;
+    uint32_t  pal_drag_max_spr_ms;
+    uint32_t  pal_drag_max_blit_px;
 
     /* 自定义 LUT 独立顶部横栏(关闭/品牌/SD卡导入) + 窄竖向列表 + 右下独立微调浮块 */
     lv_obj_t *lut_top_layer;
@@ -329,6 +380,9 @@ typedef struct zvp_runtime {
     zvp_craw_ctx_t craw;
     zvp_lut_ctx_t lut;
     zvp_color_cal_ctx_t color_cal;
+    zvp_palette_ctx_t palette;
+    uint32_t pal_last_base_sel;
+    uint64_t pal_prefs_dirty_ms;
     uint32_t lut_last_nonzero_sel;
     uint64_t lut_cfg_dirty_ms;
     bool shutter_sound_enabled;
@@ -349,6 +403,7 @@ void zvp_runtime_reset_prefs(void);
 void zvp_runtime_ui_frame_tick(void);
 void zvp_runtime_on_animate(void);
 void zvp_runtime_handle_action_mask(uint32_t act_mask);
+int  zvp_runtime_sync_palette(uint64_t now_ms, bool force);
 
 #ifdef __cplusplus
 }

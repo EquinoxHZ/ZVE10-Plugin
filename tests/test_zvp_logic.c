@@ -6,6 +6,7 @@
 #include "zvp_liro_blob.h"
 #include "zvp_lut.h"
 #include "zvp_lut_blobs.h"
+#include "zvp_palette.h"
 
 #include <assert.h>
 #include <stdio.h>
@@ -2403,6 +2404,156 @@ static void test_shutter_burst_exposure_logic(void)
     assert(tr.exp_dup_count == 3u);
 }
 
+static void test_palette_and_multi_float_touch(void)
+{
+    /* 1. 调色盘状态、双模式独立坐标、钳位、节流及单模重置 */
+    zvp_palette_ctx_t pal;
+    zvp_palette_init(&pal);
+    assert(!pal.enabled);
+    assert(pal.mode == ZVP_PALETTE_MODE_STYLE);
+    assert(zvp_palette_is_neutral(&pal));
+
+    zvp_palette_set_active_coords(&pal, 120, -150);
+    assert(pal.style_x10 == 90);
+    assert(pal.style_y10 == -90);
+    assert(!zvp_palette_is_neutral(&pal));
+    assert(zvp_palette_should_apply_now(&pal, 100u, false));
+    zvp_palette_mark_applied(&pal, 100u);
+
+    zvp_palette_toggle_mode(&pal);
+    assert(pal.mode == ZVP_PALETTE_MODE_WB);
+    assert(zvp_palette_active_is_neutral(&pal));
+    zvp_palette_set_active_coords(&pal, -45, 35);
+    assert(pal.wb_x10 == -45 && pal.wb_y10 == 35);
+    assert(pal.style_x10 == 90 && pal.style_y10 == -90); /* 另一模式独立保留 */
+
+    /* 100ms 节流保护 + force=true 绕过节流 */
+    assert(!zvp_palette_should_apply_now(&pal, 150u, false));
+    assert(zvp_palette_should_apply_now(&pal, 150u, true));
+    assert(zvp_palette_should_apply_now(&pal, 200u, false));
+
+    /* 重置仅归零当前激活模式(WB)，保留 STYLE */
+    zvp_palette_reset_active(&pal);
+    assert(pal.wb_x10 == 0 && pal.wb_y10 == 0);
+    assert(pal.style_x10 == 90 && pal.style_y10 == -90);
+    assert(!zvp_palette_is_neutral(&pal));
+
+    /* 2. 合成矩阵与 gamma96 硬件边界及严格单调性校验 */
+    zvp_lut_slot_packet_t stock_pkt, only_style_pkt, both_pkt;
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_STYLE, 0, 0);
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_WB, 0, 0);
+    zvp_palette_compose_packet(&pal, NULL, &stock_pkt);
+    assert(stock_pkt.matrix[0] == 1024 && stock_pkt.matrix[4] == 1024 && stock_pkt.matrix[8] == 1024);
+    assert(stock_pkt.matrix[1] == 0 && stock_pkt.matrix[2] == 0);
+    assert(stock_pkt.gamma96[0] == 15u && stock_pkt.gamma96[79] == 1023u);
+
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_STYLE, 55, -60);
+    zvp_palette_compose_packet(&pal, NULL, &only_style_pkt);
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_WB, 60, -40);
+    zvp_palette_compose_packet(&pal, NULL, &both_pkt);
+    assert(both_pkt.matrix[0] > only_style_pkt.matrix[0]); /* WB 琥珀+洋红确实额外叠加强度 */
+    for (int i = 0; i < 9; i++) {
+        assert(both_pkt.matrix[i] >= -4096 && both_pkt.matrix[i] <= 4096);
+    }
+    for (int i = 0; i < 96; i++) {
+        assert(both_pkt.gamma96[i] <= 1023u);
+        if (i > 0) {
+            assert(both_pkt.gamma96[i] >= both_pkt.gamma96[i - 1]);
+        }
+    }
+
+    /* 3. LUT 单槽热覆盖 Digest 演进与还原闭环（基于 mock_lut_sys_write） */
+    g_mock_lut_kmod_calls = 0;
+    g_mock_lut_kmod_ret = 0;
+    g_mock_lut_kmod_loaded = true;
+    g_mock_lut_digest = 0u;
+    g_mock_lut_expect_count = 0u;
+    g_mock_lut_loaded_slots = 0u;
+    g_mock_lut_last_apply_bits = 0u;
+    g_mock_lut_last_apply_sel = 99u;
+    g_mock_lut_refresh_calls = 0;
+    g_mock_lut_hot_staging = false;
+    g_mock_lut_hot_prepared = false;
+    g_mock_lut_hot_commits = 0;
+    g_mock_lut_hot_aborts = 0;
+    g_mock_lut_force_hot_err = 0L;
+    g_mock_lut_bundle_disk_len = 0u;
+    g_mock_lut_sd_disk_len = 0u;
+    g_mock_lut_cfg_disk_len = 0u;
+
+    zvp_lut_platform_ops_t ops;
+    memset(&ops, 0, sizeof(ops));
+    ops.init_module         = mock_lut_init_module;
+    ops.sys_write_fd        = mock_lut_sys_write;
+    ops.read_file           = mock_lut_read_file;
+    ops.atomic_write_file   = mock_lut_atomic_write;
+    ops.refresh_preview     = mock_lut_refresh_preview;
+    ops.default_ko_data     = g_zvp_fl4_ko_blob;
+    ops.default_ko_len      = ZVP_LUT_G_ZVP_FL4_KO_BLOB_SIZE;
+    ops.default_bundle_data = g_zvp_lut_default_bundle_blob;
+    ops.default_bundle_len  = ZVP_LUT_G_ZVP_LUT_DEFAULT_BUNDLE_BLOB_SIZE;
+
+    zvp_lut_ctx_t lut;
+    zvp_lut_init(&lut, &ops);
+    assert(zvp_lut_boot_activate(&lut) == 0);
+    assert(lut.num_slots > 2u);
+
+    /* 在 sel==0 (原厂基底) 上下发单槽调色盘热覆盖 */
+    assert(zvp_lut_select_slot(&lut, 0u, false, false) == 0);
+    assert(!zvp_lut_get_base_slot_packet(&lut, 0u, &both_pkt));
+    zvp_palette_compose_packet(&pal, NULL, &both_pkt);
+    assert(zvp_lut_apply_palette_override(&lut, &both_pkt, true) == 0);
+    assert(lut.pal_override_active);
+    assert(lut.kernel_catalog_digest == g_mock_lut_digest);
+    assert(g_mock_lut_last_apply_sel == 1u); /* 内核占用 1 号槽生效 */
+    assert(lut.active_sel == 0u);            /* 对外仍保持用户选中的 0 号原厂基底 */
+
+    /* 连续第 2 次拖动下发：使用新 kernel_catalog_digest 校验通过，无中止回退 */
+    zvp_palette_set_coords(&pal, ZVP_PALETTE_MODE_WB, -70, 50);
+    zvp_palette_compose_packet(&pal, NULL, &both_pkt);
+    assert(zvp_lut_apply_palette_override(&lut, &both_pkt, false) == 0);
+    assert(g_mock_lut_hot_aborts == 0);
+    assert(lut.kernel_catalog_digest == g_mock_lut_digest);
+
+    /* 在覆盖态直接切槽到 sel=2，应自动先恢复完整包并选中 2 */
+    assert(zvp_lut_select_slot(&lut, 2u, false, true) == 0);
+    assert(!lut.pal_override_active);
+    assert(lut.kernel_catalog_digest == lut.bundle_digest);
+    assert(g_mock_lut_last_apply_sel == 2u);
+
+    /* 基于 sel=2 滤镜再叠加一次调色盘，然后归零还原 */
+    zvp_lut_slot_packet_t base_lut2;
+    assert(zvp_lut_get_base_slot_packet(&lut, 2u, &base_lut2));
+    zvp_palette_compose_packet(&pal, &base_lut2, &both_pkt);
+    assert(zvp_lut_apply_palette_override(&lut, &both_pkt, true) == 0);
+    assert(lut.pal_override_active);
+    assert(zvp_lut_apply_palette_override(&lut, NULL, true) == 0);
+    assert(!lut.pal_override_active);
+    assert(g_mock_lut_last_apply_sel == 2u);
+    assert(lut.kernel_catalog_digest == lut.bundle_digest);
+
+    /* 4. 多悬浮热区触控隔离：主菜单关闭时，调色盘 + 弹出滤镜窗拦截，空白区透传 */
+    zvp_input_state_t in;
+    zvp_input_init(&in, ZVP_KEY_C1_DEFAULT);
+    in.menu_visible = false;
+    zvp_input_set_extra_float(&in, 0u, true, 8, 162, 216, 258);
+    zvp_input_set_extra_float(&in, 1u, true, 230, 178, 148, 242);
+    assert(zvp_input_has_active_overlay(&in));
+
+    /* 点中取景中心 (450, 200) -> 透传对焦 */
+    assert(zvp_input_process_touch(&in, 450, 200, true) == ZVP_ACT_NONE);
+    assert(zvp_input_process_touch(&in, 450, 200, false) == ZVP_ACT_NONE);
+
+    /* 点中调色盘方格内部 (100, 320) -> 拦截消费；手指滑出方格边界到 (260, 460) -> 继续跟随拦截直至松手 */
+    assert((zvp_input_process_touch(&in, 100, 320, true) & ZVP_ACT_CONSUME_SYS) != 0u);
+    assert((zvp_input_process_touch(&in, 260, 460, true) & ZVP_ACT_CONSUME_SYS) != 0u);
+    assert((zvp_input_process_touch(&in, 260, 460, false) & ZVP_ACT_CONSUME_SYS) != 0u);
+
+    /* 点中快捷滤镜窗 (280, 250) -> 拦截消费 */
+    assert((zvp_input_process_touch(&in, 280, 250, true) & ZVP_ACT_CONSUME_SYS) != 0u);
+    assert((zvp_input_process_touch(&in, 280, 250, false) & ZVP_ACT_CONSUME_SYS) != 0u);
+}
+
 int main(void)
 {
     test_gate_logic();
@@ -2421,6 +2572,7 @@ int main(void)
     test_menu_touch_logic();
     test_color_cal_logic();
     test_shutter_burst_exposure_logic();
+    test_palette_and_multi_float_touch();
     printf("[通过] zvp 全部核心逻辑单元测试通过！\n");
     return 0;
 }

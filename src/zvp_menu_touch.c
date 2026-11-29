@@ -147,7 +147,7 @@ int zvp_menu_touch_pb_swipe_action(zvp_mtf_gesture_t swipe)
 #include <time.h>
 #include <unistd.h>
 
-#define MTF_DIAG_LOG_PATH      "/tmp/zvp_mtf.log"
+#define MTF_DIAG_LOG_PATH      "/log/zvp_mtf.log"
 #define MTF_DIAG_LOG_MAX_LINES 300u
 
 /* ============================================================================

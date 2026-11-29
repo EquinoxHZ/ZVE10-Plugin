@@ -200,6 +200,16 @@ typedef struct zvp_input_state {
     int16_t mini_h;
     bool mini_touch_active;
     bool mini_suppress_release;
+
+    /* 额外的取景悬浮热区（[0]=左下角调色盘浮窗，[1]=快捷滤镜弹出列表） */
+#define ZVP_INPUT_MAX_EXTRA_FLOATS 2u
+    struct {
+        bool visible;
+        int16_t x;
+        int16_t y;
+        int16_t w;
+        int16_t h;
+    } extra_floats[ZVP_INPUT_MAX_EXTRA_FLOATS];
 } zvp_input_state_t;
 
 void zvp_input_init(zvp_input_state_t *st, uint32_t c1_keycode);
@@ -213,7 +223,16 @@ void zvp_input_set_mini_widget(zvp_input_state_t *st,
                                int16_t y,
                                int16_t w,
                                int16_t h);
+void zvp_input_set_extra_float(zvp_input_state_t *st,
+                               uint32_t slot,
+                               bool visible,
+                               int16_t x,
+                               int16_t y,
+                               int16_t w,
+                               int16_t h);
+bool zvp_input_has_active_overlay(const zvp_input_state_t *st);
 bool zvp_input_point_in_mini(const zvp_input_state_t *st, int16_t x, int16_t y);
+bool zvp_input_point_in_any_float(const zvp_input_state_t *st, int16_t x, int16_t y);
 
 /* 返回 ZVP_ACT_* 组合掩码；若包含 ZVP_ACT_TOGGLE_MENU 则需要切换菜单显隐 */
 uint32_t zvp_input_process_key(zvp_input_state_t *st,

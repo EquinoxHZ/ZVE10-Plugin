@@ -29,8 +29,8 @@
     #define LV_MEM_ADR 0
 #endif
 
-/* 在 Sony WidgetBase::onAnimate 主 GUI 线程单线程驱动 */
-#define LV_DEF_REFR_PERIOD  33
+/* 在 Sony WidgetBase::onAnimate 主 GUI 线程单线程驱动，16ms 周期避免与 33ms 节拍错位掉帧 */
+#define LV_DEF_REFR_PERIOD  16
 #define LV_DPI_DEF          130
 #define LV_USE_OS           LV_OS_NONE
 

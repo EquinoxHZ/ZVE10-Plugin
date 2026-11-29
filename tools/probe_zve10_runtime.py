@@ -10,7 +10,7 @@ ZV-E10 真机运行时状态与安全安装/排错工具（兼容固件 2.02 / 2
 7. --disable-preload   恢复 /setting/mode 为原厂 3 并清空 preload
 8. --reset-boot-guard  清除 /tmp/zvp_boot_guard 看门狗计数器
 9. --reboot            重启相机（串行命令，避免并发）
-10. --logs             拉取 /tmp/zve10plugin.log 诊断日志
+10. --logs             拉取 /log/zve10plugin.log 诊断日志
 """
 from __future__ import annotations
 
@@ -45,7 +45,7 @@ REMOTE_TMP_SO = "/tmp/libzve10plugin.so"
 REMOTE_PRELOAD_VAL = "/usr/tool/libmcheckb.so:/tmp/libzve10plugin.so"
 REMOTE_KEMCO_PATH = "/setting/kemco.txt"
 REMOTE_BOOT_GUARD = "/tmp/zvp_boot_guard"
-REMOTE_LOG_PATH = "/tmp/zve10plugin.log"
+REMOTE_LOG_PATH = "/log/zve10plugin.log"
 
 NETSVC_SO_PATH = "/usr/lib/libNetService.so"
 NETSVC_EXPECT_OFFSET = 416440
@@ -414,7 +414,7 @@ def cmd_check() -> int:
         "echo image_dev=$(cat /sys/power/image_dev 2>/dev/null || echo NONE); "
         "echo ssboot_state=$(cat /proc/ssboot/state 2>/dev/null || echo NONE); "
         "echo '--- mode & tmp files ---'; "
-        "ls -la /setting/mode/ /tmp/libzve10plugin.so /tmp/zvp_boot_guard /tmp/zve10plugin.log 2>/dev/null || true; "
+        "ls -la /setting/mode/ /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
         "echo dmode=$(cat /setting/mode/dmode 2>/dev/null || echo NONE); "
         "echo preload=$(cat /setting/mode/preload 2>/dev/null || echo NONE); "
         "echo kemco_warm=$(grep -m1 '^warm\\.mode=' /setting/kemco.txt 2>/dev/null || echo NONE); "
@@ -462,7 +462,7 @@ def cmd_preload_status() -> int:
         "echo preload=$(cat /setting/mode/preload 2>/dev/null || echo NONE); "
         "echo kemco_warm=$(grep -m1 '^warm\\.mode=' /setting/kemco.txt 2>/dev/null || echo NONE); "
         "echo cmdline=$(cat /proc/cmdline 2>/dev/null || echo NONE); "
-        "ls -l /tmp/libzve10plugin.so /tmp/zvp_boot_guard /tmp/zve10plugin.log 2>/dev/null || true; "
+        "ls -l /tmp/libzve10plugin.so /tmp/zvp_boot_guard /log/zve10plugin.log 2>/dev/null || true; "
         "PID=$(pidof im.elf || ps | awk '/im\\.elf/{print $1; exit}'); "
         "echo IM_PID=$PID; "
         "if [ -n \"$PID\" ]; then "
@@ -516,7 +516,7 @@ def cmd_logs() -> int:
     out = res.stdout.strip()
     print(out)
     if "NO_LOG" in out:
-        print("\n[提示] 尚未生成 /tmp/zve10plugin.log，常见原因：")
+        print("\n[提示] 尚未生成 /log/zve10plugin.log，常见原因：")
         print("  1) 相机仍处于 warm.mode=2 暖启动（请运行 --check 查看是否需 --enable-coldboot）")
         print("  2) SD 卡未插入或卡内存在 ZVP_OFF / ZVP_UNINSTALL 文件")
         print("  3) 尚未执行 --enable-preload 并 --reboot")
@@ -656,7 +656,7 @@ def main() -> int:
     parser.add_argument("--restore-warmboot", action="store_true", help="还原 kemco.txt warm.mode=2 恢复原厂暖启动")
     parser.add_argument("--reset-boot-guard", action="store_true", help="清理 /tmp/zvp_boot_guard 看门狗计数")
     parser.add_argument("--reboot", action="store_true", help="重启相机")
-    parser.add_argument("--logs", action="store_true", help="读取 /tmp/zve10plugin.log")
+    parser.add_argument("--logs", action="store_true", help="读取 /log/zve10plugin.log")
     args = parser.parse_args()
 
     global _ACTIVE_CAM_PY

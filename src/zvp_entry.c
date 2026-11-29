@@ -120,7 +120,8 @@ static const zvp_boot_guard_ops_t s_bg_ops = {
 #define ZVP_PREFS_MAGIC      0x5A565031u
 #define ZVP_PREFS_VERSION_V1 1u
 #define ZVP_PREFS_VERSION_V2 2u
-#define ZVP_PREFS_VERSION    3u
+#define ZVP_PREFS_VERSION_V3 3u
+#define ZVP_PREFS_VERSION    4u
 
 typedef struct zvp_prefs_disk_v1 {
     uint32_t magic;
@@ -154,6 +155,29 @@ typedef struct zvp_prefs_disk_v2 {
     char     sound_name[ZVP_SOUND_NAME_LEN];
 } zvp_prefs_disk_v2_t;
 
+typedef struct zvp_prefs_disk_v3 {
+    uint32_t magic;
+    uint32_t version;
+    uint8_t  wifi5g_enabled;
+    uint8_t  selected_channel;
+    uint8_t  c1_mode;
+    uint8_t  auto_flip;
+    uint8_t  orig_saved;
+    uint8_t  orig_nvram_go;
+    uint8_t  orig_nvram_sta;
+    uint8_t  orig_band_menu;
+    uint8_t  orig_ap_ch_band[2];
+    uint8_t  shutter_sound_enabled;
+    uint8_t  mini_widget_enabled;
+    char     sound_name[ZVP_SOUND_NAME_LEN];
+    uint8_t  aspect_enabled;
+    uint8_t  aspect_preset;
+    uint8_t  aspect_style;
+    uint8_t  aspect_guide;
+    uint8_t  aspect_par_mode;
+    uint8_t  aspect_reserved[3];
+} zvp_prefs_disk_v3_t;
+
 typedef struct zvp_prefs_disk {
     uint32_t magic;
     uint32_t version;
@@ -175,6 +199,13 @@ typedef struct zvp_prefs_disk {
     uint8_t  aspect_guide;
     uint8_t  aspect_par_mode;
     uint8_t  aspect_reserved[3];
+    uint8_t  palette_enabled;
+    uint8_t  palette_mode;
+    int16_t  palette_style_x10;
+    int16_t  palette_style_y10;
+    int16_t  palette_wb_x10;
+    int16_t  palette_wb_y10;
+    uint16_t palette_reserved;
 } zvp_prefs_disk_t;
 
 void zvp_runtime_save_prefs(void)
@@ -202,6 +233,12 @@ void zvp_runtime_save_prefs(void)
     cfg.aspect_guide = (uint8_t)g_rt.aspect.guide;
     cfg.aspect_par_mode = (uint8_t)g_rt.aspect.par_mode;
     cfg.aspect_reserved[0] = g_rt.native_menu_touch_enabled ? 0u : 1u;
+    cfg.palette_enabled = g_rt.palette.enabled ? 1u : 0u;
+    cfg.palette_mode = (uint8_t)g_rt.palette.mode;
+    cfg.palette_style_x10 = g_rt.palette.style_x10;
+    cfg.palette_style_y10 = g_rt.palette.style_y10;
+    cfg.palette_wb_x10 = g_rt.palette.wb_x10;
+    cfg.palette_wb_y10 = g_rt.palette.wb_y10;
 
     int fd = open(ZVP_PREFS_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0644);
     if (fd >= 0) {
@@ -230,7 +267,9 @@ static int zvp_runtime_full_reset_cb(void *user_data)
     zvp_shutter_burst_init(&rt->shutter_burst);
     zvp_sound_reset(&rt->sound);
 
-    /* 2. 回退 2K cRAW、自定义 LUT、屏幕校色、纵横比遮罩、输入按键模式与屏幕翻转自适应至插件默认状态 */
+    /* 2. 回退 2K cRAW、自定义 LUT、调色盘、屏幕校色、纵横比遮罩、输入按键模式与屏幕翻转自适应至插件默认状态 */
+    zvp_palette_init(&rt->palette);
+    rt->pal_last_base_sel = 0u;
     (void)zvp_lut_shutdown_reset(&rt->lut);
     (void)zvp_color_cal_shutdown_reset(&rt->color_cal, true);
     zvp_craw_shutdown(&rt->craw);
@@ -263,6 +302,7 @@ static void load_prefs_and_apply(void)
     }
     if (cfg.version != ZVP_PREFS_VERSION_V1 &&
         !(cfg.version == ZVP_PREFS_VERSION_V2 && n == (ssize_t)sizeof(zvp_prefs_disk_v2_t)) &&
+        !(cfg.version == ZVP_PREFS_VERSION_V3 && n == (ssize_t)sizeof(zvp_prefs_disk_v3_t)) &&
         !(cfg.version == ZVP_PREFS_VERSION && n == (ssize_t)sizeof(cfg))) {
         return;
     }
@@ -301,7 +341,7 @@ static void load_prefs_and_apply(void)
             (void)zvp_sound_select_by_name(&g_rt.sound, cfg.sound_name);
         }
     }
-    if (cfg.version >= ZVP_PREFS_VERSION) {
+    if (cfg.version >= ZVP_PREFS_VERSION_V3) {
         if (cfg.aspect_preset < ZVP_ASPECT_PRESET_COUNT) {
             zvp_aspect_select_preset(&g_rt.aspect, cfg.aspect_preset);
         }
@@ -319,9 +359,56 @@ static void load_prefs_and_apply(void)
         g_rt.native_menu_touch_enabled = (cfg.aspect_reserved[0] == 0u);
         zvp_menu_touch_set_enabled(g_rt.native_menu_touch_enabled);
     }
+    if (cfg.version >= ZVP_PREFS_VERSION) {
+        zvp_palette_set_enabled(&g_rt.palette, cfg.palette_enabled != 0u);
+        zvp_palette_set_mode(&g_rt.palette,
+                             (cfg.palette_mode == (uint8_t)ZVP_PALETTE_MODE_WB)
+                                 ? ZVP_PALETTE_MODE_WB
+                                 : ZVP_PALETTE_MODE_STYLE);
+        zvp_palette_set_coords(&g_rt.palette, ZVP_PALETTE_MODE_STYLE,
+                               cfg.palette_style_x10, cfg.palette_style_y10);
+        zvp_palette_set_coords(&g_rt.palette, ZVP_PALETTE_MODE_WB,
+                               cfg.palette_wb_x10, cfg.palette_wb_y10);
+    }
     if ((g_rt.shutter_sound_enabled || g_rt.mini_widget_enabled) && !g_rt.sound.prepared) {
         (void)zvp_sound_prepare_current(&g_rt.sound);
     }
+}
+
+int zvp_runtime_sync_palette(uint64_t now_ms, bool force)
+{
+    if (!zvp_palette_is_neutral(&g_rt.palette)) {
+        if (g_rt.pal_last_base_sel != g_rt.lut.active_sel || !g_rt.lut.pal_override_active) {
+            g_rt.palette.dirty = true;
+        }
+    } else if (g_rt.lut.pal_override_active) {
+        g_rt.palette.dirty = true;
+    }
+
+    bool do_force = force || g_rt.palette.force_sync;
+    if (!zvp_palette_should_apply_now(&g_rt.palette, now_ms, do_force)) {
+        return 0;
+    }
+
+    int rc = 0;
+    if (zvp_palette_is_neutral(&g_rt.palette)) {
+        rc = zvp_lut_apply_palette_override(&g_rt.lut, NULL, true);
+    } else {
+        zvp_lut_slot_packet_t base_pkt;
+        zvp_lut_slot_packet_t comp_pkt;
+        bool has_base = zvp_lut_get_base_slot_packet(&g_rt.lut, g_rt.lut.active_sel, &base_pkt);
+        zvp_palette_compose_packet(&g_rt.palette, has_base ? &base_pkt : NULL, &comp_pkt);
+        rc = zvp_lut_apply_palette_override(&g_rt.lut, &comp_pkt, true);
+    }
+
+    if (rc == 0) {
+        g_rt.pal_last_base_sel = g_rt.lut.active_sel;
+        zvp_palette_mark_applied(&g_rt.palette, now_ms);
+    } else {
+        /* 出错时推后下次节流重试窗口，避免每帧无意义高频刷日志 */
+        g_rt.palette.last_apply_ms = now_ms;
+    }
+    return rc;
 }
 
 static void rollback_state_on_gate_block(zvp_gate_status_t st,
@@ -339,6 +426,7 @@ static void rollback_state_on_gate_block(zvp_gate_status_t st,
             cfg.magic == ZVP_PREFS_MAGIC &&
             (cfg.version == ZVP_PREFS_VERSION_V1 ||
              (cfg.version == ZVP_PREFS_VERSION_V2 && read_len == (ssize_t)sizeof(zvp_prefs_disk_v2_t)) ||
+             (cfg.version == ZVP_PREFS_VERSION_V3 && read_len == (ssize_t)sizeof(zvp_prefs_disk_v3_t)) ||
              (cfg.version == ZVP_PREFS_VERSION && read_len == (ssize_t)sizeof(cfg)))) {
             has_cfg = true;
         }
@@ -362,7 +450,9 @@ static void rollback_state_on_gate_block(zvp_gate_status_t st,
                                 ? sizeof(zvp_prefs_disk_v1_t)
                                 : ((cfg.version == ZVP_PREFS_VERSION_V2)
                                        ? sizeof(zvp_prefs_disk_v2_t)
-                                       : sizeof(cfg));
+                                       : ((cfg.version == ZVP_PREFS_VERSION_V3)
+                                              ? sizeof(zvp_prefs_disk_v3_t)
+                                              : sizeof(cfg)));
             (void)plat_bg_write_file(ZVP_PREFS_PATH, &cfg, wr_len);
         }
     } else if (st == ZVP_GATE_DISABLED_KILL_FILE) {
@@ -469,8 +559,13 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
              (unsigned)g_rt.color_cal.preset_idx);
 
     zvp_input_init(&g_rt.input, c1_code);
+    zvp_palette_init(&g_rt.palette);
+    g_rt.pal_last_base_sel = g_rt.lut.active_sel;
     g_rt.native_menu_touch_enabled = true;
     load_prefs_and_apply();
+    if (!zvp_palette_is_neutral(&g_rt.palette)) {
+        (void)zvp_runtime_sync_palette(0u, true);
+    }
 
     if (g_rt.native_menu_touch_enabled) {
         zvp_menu_touch_ops_t mops;
@@ -659,9 +754,11 @@ void zvp_runtime_on_animate(void)
         g_rt.lvgl.cur_touch_x = smp.x;
         g_rt.lvgl.cur_touch_y = smp.y;
         g_rt.lvgl.cur_touch_pressed = smp.pressed;
-        if ((g_rt.input.menu_visible || g_rt.input.mini_widget_visible) &&
+        if (zvp_input_has_active_overlay(&g_rt.input) &&
             g_rt.lvgl.initialized && g_rt.lvgl.indev_touch) {
-            lv_tick_inc(15u);
+            if (g_rt.palette.dragging) {
+                g_rt.ui.pal_drag_tp_cnt++;
+            }
             lv_indev_read(g_rt.lvgl.indev_touch);
             drained_touch = true;
         }
@@ -751,7 +848,7 @@ void zvp_runtime_on_animate(void)
         zvp_logf("开机看门狗已解除: 插件已稳定运行 %llums",
                  (unsigned long long)(now - g_rt.active_since_ms));
     }
-    /* 诊断期暂停 12s 自动开启 OSAL 抓包刷屏，保留 /tmp/zve10plugin.log 关键轨迹 */
+    /* 诊断期暂停 12s 自动开启 OSAL 抓包刷屏，保留 /log/zve10plugin.log 关键轨迹 */
     (void)now;
 
     uint32_t tick_act = zvp_input_tick(&g_rt.input, now);
@@ -771,12 +868,18 @@ void zvp_runtime_on_animate(void)
         zvp_ui_refresh(&g_rt.ui);
     }
 
-    /* LUT 滚到即预览防抖延迟落盘 (600ms 无新切换时写入 zvc.cfg，避免连续拨轮卡顿) */
+    /* LUT / 调色盘防抖延迟落盘 (600ms 无新切换时写入，避免点选/拖拽触发闪存 I/O 卡顿) */
     if (g_rt.lut.cfg_dirty && !g_rt.lut.fine_editing &&
         g_rt.lut_cfg_dirty_ms != 0u && now >= g_rt.lut_cfg_dirty_ms &&
         (now - g_rt.lut_cfg_dirty_ms) >= 600u) {
         g_rt.lut_cfg_dirty_ms = 0u;
         (void)zvp_lut_flush_pending_cfg(&g_rt.lut);
+    }
+    if (g_rt.pal_prefs_dirty_ms != 0u && !g_rt.palette.dragging &&
+        now >= g_rt.pal_prefs_dirty_ms &&
+        (now - g_rt.pal_prefs_dirty_ms) >= 600u) {
+        g_rt.pal_prefs_dirty_ms = 0u;
+        zvp_runtime_save_prefs();
     }
 
     uint32_t prev_cal_reapply = g_rt.color_cal.reapply_count;
@@ -784,6 +887,19 @@ void zvp_runtime_on_animate(void)
     if (g_rt.color_cal.reapply_count != prev_cal_reapply) {
         zvp_logf("[cal] 检测到固件重置 Slot0，已自动重注并刷新 (#%u)",
                  (unsigned)g_rt.color_cal.reapply_count);
+    }
+
+    uint64_t lut_t0 = zvp_monotonic_ms();
+    int sync_rc = zvp_runtime_sync_palette(lut_t0, false);
+    if (g_rt.palette.dragging) {
+        uint64_t lut_dt = zvp_monotonic_ms() - lut_t0;
+        g_rt.ui.pal_drag_anim_cnt++;
+        if (lut_dt > 0u || sync_rc != 0) {
+            g_rt.ui.pal_drag_sync_cnt++;
+        }
+        if ((uint32_t)lut_dt > g_rt.ui.pal_drag_max_lut_ms) {
+            g_rt.ui.pal_drag_max_lut_ms = (uint32_t)lut_dt;
+        }
     }
 
     if (g_rt.craw.liro_installed &&
@@ -804,7 +920,7 @@ void zvp_runtime_on_animate(void)
 
     if (flip_pending && g_rt.ui.built) {
         zvp_ui_refresh(&g_rt.ui);
-        if ((g_rt.input.menu_visible || g_rt.input.mini_widget_visible ||
+        if ((zvp_input_has_active_overlay(&g_rt.input) ||
              zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible)) &&
             g_rt.ui.scr) {
             lv_obj_invalidate(g_rt.ui.scr);
@@ -812,13 +928,21 @@ void zvp_runtime_on_animate(void)
     }
 
     /* 4. 仅在 UI 主线程执行 LVGL 刷新与 Sprite 提交（菜单 / 悬浮窗 / 纵横比遮罩） */
-    if ((g_rt.input.menu_visible || g_rt.input.mini_widget_visible ||
+    if ((zvp_input_has_active_overlay(&g_rt.input) ||
          zvp_aspect_should_display(&g_rt.aspect, g_rt.input.menu_visible)) &&
         g_rt.lvgl.initialized) {
-        if (had_key_nav || drained_touch) {
-            lv_tick_inc(15u);
-        }
+        uint64_t lv_t0 = zvp_monotonic_ms();
         zvp_lvgl_port_tick_and_render(&g_rt.lvgl);
+        if ((drained_touch || had_key_nav) && g_rt.lvgl.disp) {
+            /* 触摸/按键改变界面后当帧立即同步提交，不等待定时器对齐 */
+            lv_refr_now(g_rt.lvgl.disp);
+        }
+        if (g_rt.palette.dragging) {
+            uint32_t lv_dt = (uint32_t)(zvp_monotonic_ms() - lv_t0);
+            if (lv_dt > g_rt.ui.pal_drag_max_lvgl_ms) {
+                g_rt.ui.pal_drag_max_lvgl_ms = lv_dt;
+            }
+        }
     }
 }
 

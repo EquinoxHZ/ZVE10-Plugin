@@ -153,6 +153,9 @@ void zvp_color_cal_tick(zvp_color_cal_ctx_t *ctx, uint64_t now_ms);
 int  zvp_color_cal_flush_cfg(zvp_color_cal_ctx_t *ctx);
 int  zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg);
 
+/* 零 libm 外部符号依赖的高精度 pow(base, exp_v) */
+double zvp_cal_pow(double base, double exp_v);
+
 #ifdef __cplusplus
 }
 #endif

@@ -4,6 +4,8 @@
 #include "zvp_craw.h"
 #include "zvp_lut.h"
 #include "zvp_lut_blobs.h"
+#include "zvp_palette.h"
+#include "zvp_i18n.h"
 #include "zvp_sound.h"
 
 #include <assert.h>
@@ -95,6 +97,15 @@ int main(void)
     zvp_craw_init(&craw, NULL);
     assert(strcmp(craw.status_msg, "OFF (Safe Bypass)") == 0);
     assert(!has_cjk_utf8(craw.status_msg));
+
+    /* 7. Palette & UI i18n check */
+    zvp_palette_ctx_t pal;
+    zvp_palette_init(&pal);
+    assert(!pal.enabled && pal.mode == ZVP_PALETTE_MODE_STYLE);
+    assert(!has_cjk_utf8(ZVP_TR("取景调色盘悬浮窗", "Live Color Pad")));
+    assert(!has_cjk_utf8(ZVP_TR("调色盘", "Style")));
+    assert(!has_cjk_utf8(ZVP_TR("白平衡", "WB")));
+    assert(!has_cjk_utf8(ZVP_TR("原厂", "Stock")));
 
     printf("[PASS] test_zvp_en_smoke passed all ZVP_LANG_EN=1 assertions\n");
     return 0;

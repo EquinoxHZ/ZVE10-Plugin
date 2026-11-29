@@ -5,15 +5,28 @@ static void lvgl_flush_cb(lv_display_t *disp, const lv_area_t *area, uint8_t *px
     zvp_runtime_t *rt = zvp_runtime_get();
     if (rt && rt->bridge.canvas_ready) {
         int32_t w = area->x2 - area->x1 + 1;
+        int32_t h = area->y2 - area->y1 + 1;
         bool rot180 = zvp_input_is_ui_rotated_180(&rt->input);
+        uint64_t t0 = rt->palette.dragging ? zvp_monotonic_ms() : 0u;
         zvp_bridge_blit_argb8888(&rt->bridge,
                                  area->x1, area->y1,
                                  area->x2, area->y2,
                                  (const uint32_t *)px_map,
                                  w,
                                  rot180);
+        if (rt->palette.dragging) {
+            uint32_t bms = (uint32_t)(zvp_monotonic_ms() - t0);
+            uint32_t px = (uint32_t)(w * h);
+            if (bms > rt->ui.pal_drag_max_blit_ms) rt->ui.pal_drag_max_blit_ms = bms;
+            if (px  > rt->ui.pal_drag_max_blit_px) rt->ui.pal_drag_max_blit_px = px;
+        }
         if (lv_display_flush_is_last(disp)) {
+            uint64_t s0 = rt->palette.dragging ? zvp_monotonic_ms() : 0u;
             zvp_bridge_commit_sprite(&rt->bridge);
+            if (rt->palette.dragging) {
+                uint32_t sms = (uint32_t)(zvp_monotonic_ms() - s0);
+                if (sms > rt->ui.pal_drag_max_spr_ms) rt->ui.pal_drag_max_spr_ms = sms;
+            }
         }
     }
     lv_display_flush_ready(disp);
@@ -23,7 +36,7 @@ static void lvgl_touch_read_cb(lv_indev_t *indev, lv_indev_data_t *data)
 {
     (void)indev;
     zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt || (!rt->input.menu_visible && !rt->input.mini_widget_visible)) {
+    if (!rt || !zvp_input_has_active_overlay(&rt->input)) {
         data->point.x = 0;
         data->point.y = 0;
         data->state = LV_INDEV_STATE_RELEASED;

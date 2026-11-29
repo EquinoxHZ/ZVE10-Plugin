@@ -148,7 +148,7 @@ static double cal_ln(double x)
     return 2.0 * sum + (double)e * k_ln2;
 }
 
-static double cal_pow(double base, double exp_v)
+double zvp_cal_pow(double base, double exp_v)
 {
     if (base <= 0.0) return 0.0;
     if (base == 1.0 || exp_v == 0.0) return 1.0;
@@ -205,7 +205,7 @@ void zvp_cal_build_payload(const zvp_cal_hw_payload_t *factory_base,
     /* --- 1. 构造 1D LUT 曲线映射 (Gamma + Contrast)，叠加以出厂原厂曲线为输入 --- */
     double gamma_val = (double)zvp_cal_clamp_param(p.vals[ZVP_CAL_PARAM_GAMMA]);
     double contrast_val = (double)zvp_cal_clamp_param(p.vals[ZVP_CAL_PARAM_CONTRAST]);
-    double gamma_exp = cal_pow(2.0, -gamma_val * 0.015);
+    double gamma_exp = zvp_cal_pow(2.0, -gamma_val * 0.015);
     double contrast_k = contrast_val * 0.035; /* 正值 S 曲线拉大反差，负值压低反差 */
 
     for (uint32_t hw_ch = 0u; hw_ch < 3u; hw_ch++) {
@@ -214,7 +214,7 @@ void zvp_cal_build_payload(const zvp_cal_hw_payload_t *factory_base,
             x = clamp01(x);
 
             /* 保持绝对黑位与最大白位连续的同时施加 Gamma */
-            double y = cal_pow(x, gamma_exp);
+            double y = zvp_cal_pow(x, gamma_exp);
 
             /* 围绕 0.5 中灰的连续平滑反差曲线：y + k * (y - 0.5) * 4 * y * (1 - y) */
             if (contrast_k >= 0.0) {

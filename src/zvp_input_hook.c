@@ -265,19 +265,84 @@ void zvp_input_set_mini_widget(zvp_input_state_t *st,
     st->mini_y = y;
     st->mini_w = w;
     st->mini_h = h;
-    if (!visible) {
+    if (!visible && !zvp_input_has_active_overlay(st)) {
         st->mini_touch_active = false;
         st->mini_suppress_release = false;
     }
 }
 
-bool zvp_input_point_in_mini(const zvp_input_state_t *st, int16_t x, int16_t y)
+void zvp_input_set_extra_float(zvp_input_state_t *st,
+                               uint32_t slot,
+                               bool visible,
+                               int16_t x,
+                               int16_t y,
+                               int16_t w,
+                               int16_t h)
 {
-    if (!st || !st->mini_widget_visible || st->mini_w <= 0 || st->mini_h <= 0) {
+    if (!st || slot >= ZVP_INPUT_MAX_EXTRA_FLOATS) {
+        return;
+    }
+    st->extra_floats[slot].visible = visible;
+    st->extra_floats[slot].x = x;
+    st->extra_floats[slot].y = y;
+    st->extra_floats[slot].w = w;
+    st->extra_floats[slot].h = h;
+    if (!visible && !zvp_input_has_active_overlay(st)) {
+        st->mini_touch_active = false;
+        st->mini_suppress_release = false;
+    }
+}
+
+bool zvp_input_has_active_overlay(const zvp_input_state_t *st)
+{
+    if (!st) {
         return false;
     }
-    return x >= st->mini_x && x < (int16_t)(st->mini_x + st->mini_w) &&
-           y >= st->mini_y && y < (int16_t)(st->mini_y + st->mini_h);
+    if (st->menu_visible || st->mini_widget_visible) {
+        return true;
+    }
+    for (uint32_t i = 0u; i < ZVP_INPUT_MAX_EXTRA_FLOATS; i++) {
+        if (st->extra_floats[i].visible) {
+            return true;
+        }
+    }
+    return false;
+}
+
+static bool point_in_rect(int16_t x, int16_t y, int16_t rx, int16_t ry, int16_t rw, int16_t rh)
+{
+    if (rw <= 0 || rh <= 0) {
+        return false;
+    }
+    return x >= rx && x < (int16_t)(rx + rw) &&
+           y >= ry && y < (int16_t)(ry + rh);
+}
+
+bool zvp_input_point_in_mini(const zvp_input_state_t *st, int16_t x, int16_t y)
+{
+    if (!st || !st->mini_widget_visible) {
+        return false;
+    }
+    return point_in_rect(x, y, st->mini_x, st->mini_y, st->mini_w, st->mini_h);
+}
+
+bool zvp_input_point_in_any_float(const zvp_input_state_t *st, int16_t x, int16_t y)
+{
+    if (!st) {
+        return false;
+    }
+    if (zvp_input_point_in_mini(st, x, y)) {
+        return true;
+    }
+    for (uint32_t i = 0u; i < ZVP_INPUT_MAX_EXTRA_FLOATS; i++) {
+        if (st->extra_floats[i].visible &&
+            point_in_rect(x, y,
+                          st->extra_floats[i].x, st->extra_floats[i].y,
+                          st->extra_floats[i].w, st->extra_floats[i].h)) {
+            return true;
+        }
+    }
+    return false;
 }
 
 uint32_t zvp_input_process_touch(zvp_input_state_t *st,
@@ -289,7 +354,7 @@ uint32_t zvp_input_process_touch(zvp_input_state_t *st,
         return ZVP_ACT_NONE;
     }
 
-    if (!st->menu_visible && !st->mini_widget_visible) {
+    if (!zvp_input_has_active_overlay(st)) {
         if (!is_down) {
             st->touch_pressed = false;
             st->mini_touch_active = false;
@@ -307,10 +372,10 @@ uint32_t zvp_input_process_touch(zvp_input_state_t *st,
     }
 
     if (!st->menu_visible) {
-        /* 仅拦截落入左上角小悬浮窗矩形内的触控，其余区域全部透传给相机对焦/追踪 */
+        /* 仅拦截落入任一悬浮窗矩形热区内的触控，其余区域全部透传给相机对焦/追踪 */
         if (is_down) {
             bool first_down = !st->touch_pressed;
-            bool in_rect = zvp_input_point_in_mini(st, x, y);
+            bool in_rect = zvp_input_point_in_any_float(st, x, y);
             if (first_down && !in_rect) {
                 st->mini_touch_active = false;
                 st->mini_suppress_release = false;

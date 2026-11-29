@@ -25,9 +25,9 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
  * 日志与基础时间辅助（严禁使用 glibc >= 2.12 高版本符号或 64-bit time_t）
  * ========================================================================== */
 
-#define ZVP_LOG_PATH       "/tmp/zve10plugin.log"
-#define ZVP_LOG_MAX_BYTES  (256u * 1024u)
-#define ZVP_W0_LOG_PATH    "/tmp/zvp_w0.log"
+#define ZVP_LOG_PATH       "/log/zve10plugin.log"
+#define ZVP_LOG_MAX_BYTES  (512u * 1024u)
+#define ZVP_W0_LOG_PATH    "/log/zvp_w0.log"
 #define ZVP_W0_LOG_MAX_BYTES (128u * 1024u)
 
 static uint64_t s_last_mono_ms = 0;
@@ -1419,9 +1419,20 @@ static int lut_plat_refresh_preview(int8_t req_sharpness,
     local.saturation = saturation;
     local.stock_sharpness = stock_sharp;
 
+    static uint64_t s_last_err_log_ms = 0u;
+    static int32_t  s_last_err_rc = 0x7fffffff;
+    static uint64_t s_last_ok_log_ms = 0u;
+    static int32_t  s_last_ok_rc = 0x7fffffff;
+    uint64_t log_now = zvp_monotonic_ms();
+
     if (rc != 0 || (uint32_t)style > 19u) {
         local.rc = (rc != 0) ? rc : -EINVAL;
-        zvp_logf("[lut] preview get_stock failed rc=%d style=%d", rc, (int)style);
+        if (local.rc != s_last_err_rc || log_now < s_last_err_log_ms ||
+            (log_now - s_last_err_log_ms) >= 2000u) {
+            s_last_err_rc = local.rc;
+            s_last_err_log_ms = log_now;
+            zvp_logf("[lut] preview get_stock failed rc=%d style=%d", rc, (int)style);
+        }
         if (out_info) *out_info = local;
         return local.rc;
     }
@@ -1440,9 +1451,14 @@ static int lut_plat_refresh_preview(int8_t req_sharpness,
 
     int src = fn_submit(0u, 0u, style, box, contrast, saturation, eff_sharp);
     local.rc = src;
-    zvp_logf("[lut] preview submit rc=%d style=%d box=%d c=%d s=%d sharp=%d->%d",
-             src, (int)style, (int)box, (int)contrast, (int)saturation,
-             (int)stock_sharp, (int)eff_sharp);
+    if (src != s_last_ok_rc || log_now < s_last_ok_log_ms ||
+        (log_now - s_last_ok_log_ms) >= 2000u) {
+        s_last_ok_rc = src;
+        s_last_ok_log_ms = log_now;
+        zvp_logf("[lut] preview submit rc=%d style=%d box=%d c=%d s=%d sharp=%d->%d",
+                 src, (int)style, (int)box, (int)contrast, (int)saturation,
+                 (int)stock_sharp, (int)eff_sharp);
+    }
     if (out_info) *out_info = local;
     return src;
 }

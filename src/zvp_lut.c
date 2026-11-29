@@ -412,10 +412,19 @@ static long catalog_cmd(const zvp_lut_ctx_t *ctx, uint32_t action, uintptr_t arg
     return ctx->ops.sys_write_fd(ZVP_LUT_FD_CATALOG, arg, (uintptr_t)action);
 }
 
+static int restore_bundle_if_pal_override(zvp_lut_ctx_t *ctx, uint32_t target_sel);
+
 static int apply_kernel_selection(zvp_lut_ctx_t *ctx, uint32_t sel)
 {
     if (!ctx || !ctx->ops.sys_write_fd || !ctx->bundle_ready || sel >= ctx->num_slots) {
         return -EINVAL;
+    }
+    if (ctx->pal_override_active) {
+        int rrc = restore_bundle_if_pal_override(ctx, sel);
+        if (rrc == 0) {
+            return 0;
+        }
+        return rrc;
     }
     long rc = -EINVAL;
     for (int attempt = 0; attempt < 3; attempt++) {
@@ -521,6 +530,51 @@ static long upload_packets_to_kernel(const zvp_lut_ctx_t *ctx, const uint8_t *by
     return rc;
 }
 
+static int restore_bundle_if_pal_override(zvp_lut_ctx_t *ctx, uint32_t target_sel)
+{
+    if (!ctx || !ctx->pal_override_active) {
+        return 0;
+    }
+    if (!ctx->kmod_loaded || !ctx->catalog_uploaded) {
+        ctx->pal_override_active = false;
+        return 0;
+    }
+    if (!ctx->ops.sys_write_fd) {
+        return -ENOSYS;
+    }
+
+    uint32_t count = (ctx->num_slots > 1u) ? (ctx->num_slots - 1u) : 0u;
+    if (count == 0u) {
+        ctx->pal_override_active = false;
+        return 0;
+    }
+    uint32_t sel = (target_sel < ctx->num_slots) ? target_sel : 0u;
+    uint32_t old_d = ctx->kernel_catalog_digest ? ctx->kernel_catalog_digest : ctx->bundle_digest;
+
+    long rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_BEGIN | count, (uintptr_t)old_d);
+    if (rc == 0) {
+        rc = upload_packets_to_kernel(ctx, ctx->bundle_bytes, count);
+    }
+    if (rc == 0) {
+        rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_SELECT | sel,
+                         (uintptr_t)zvp_lut_pack_adjust(ctx->adjust[sel]));
+    }
+    if (rc == 0) {
+        rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_COMMIT, (uintptr_t)ctx->bundle_digest);
+    }
+    if (rc != 0) {
+        (void)catalog_cmd(ctx, ZVP_LUT_CAT_HOT_ABORT, 0u);
+        ctx->last_catalog_rc = (int)rc;
+        return (int)rc;
+    }
+
+    ctx->kernel_catalog_digest = ctx->bundle_digest;
+    ctx->pal_override_active = false;
+    ctx->last_catalog_rc = 0;
+    ctx->last_apply_rc = 0;
+    return 0;
+}
+
 int zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx)
 {
     if (!ctx || !ctx->initialized) {
@@ -554,6 +608,8 @@ int zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx)
         if (mrc == 0) {
             ctx->last_catalog_rc = 0;
             ctx->catalog_uploaded = true;
+            ctx->kernel_catalog_digest = ctx->bundle_digest;
+            ctx->pal_override_active = false;
             return 0;
         }
 
@@ -573,6 +629,8 @@ int zvp_lut_ensure_kernel_ready(zvp_lut_ctx_t *ctx)
         }
         ctx->last_catalog_rc = 0;
         ctx->catalog_uploaded = true;
+        ctx->kernel_catalog_digest = ctx->bundle_digest;
+        ctx->pal_override_active = false;
     }
 
     return 0;
@@ -1117,7 +1175,8 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         if (!ctx->ops.sys_write_fd) {
             return -ENOSYS;
         }
-        long rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_BEGIN | new_count, (uintptr_t)ctx->bundle_digest);
+        uint32_t old_d = ctx->kernel_catalog_digest ? ctx->kernel_catalog_digest : ctx->bundle_digest;
+        long rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_BEGIN | new_count, (uintptr_t)old_d);
         if (rc == 0) {
             rc = upload_packets_to_kernel(ctx, bytes, new_count);
         }
@@ -1136,6 +1195,8 @@ int zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
         }
         ctx->last_catalog_rc = 0;
         ctx->last_apply_rc = 0;
+        ctx->kernel_catalog_digest = new_digest;
+        ctx->pal_override_active = false;
         hot_applied = true;
     }
 
@@ -1255,4 +1316,103 @@ const char *zvp_lut_short_display_name(const char *look_id, const char *raw_name
         return raw_name;
     }
     return "LUT";
+}
+
+bool zvp_lut_get_base_slot_packet(const zvp_lut_ctx_t *ctx,
+                                  uint32_t sel,
+                                  zvp_lut_slot_packet_t *out_pkt)
+{
+    if (!ctx || !ctx->bundle_ready || !out_pkt) {
+        return false;
+    }
+    if (sel == 0u || sel >= ctx->num_slots) {
+        return false;
+    }
+    uint32_t entry_idx = sel - 1u;
+    size_t needed = ZVP_LUT_BUNDLE_HEADER + ((size_t)entry_idx + 1u) * ZVP_LUT_BUNDLE_ENTRY;
+    if (needed > ctx->bundle_size) {
+        return false;
+    }
+    const uint8_t *e = ctx->bundle_bytes + ZVP_LUT_BUNDLE_HEADER + (size_t)entry_idx * ZVP_LUT_BUNDLE_ENTRY;
+    decode_slot_packet(e, entry_idx, out_pkt);
+    return true;
+}
+
+int zvp_lut_apply_palette_override(zvp_lut_ctx_t *ctx,
+                                    const zvp_lut_slot_packet_t *override_pkt,
+                                    bool refresh_ui_preview)
+{
+    if (!ctx || !ctx->initialized) {
+        return -EINVAL;
+    }
+    if (!ctx->bundle_ready) {
+        int brc = zvp_lut_load_bundle_and_cfg(ctx);
+        if (brc != 0) {
+            return brc;
+        }
+    }
+
+    if (!override_pkt) {
+        bool was_override = ctx->pal_override_active;
+        int rrc = restore_bundle_if_pal_override(ctx, ctx->active_sel);
+        if (rrc != 0) {
+            return rrc;
+        }
+        if (was_override && refresh_ui_preview) {
+            refresh_preview_if_needed(ctx, ctx->active_sel);
+        }
+        return 0;
+    }
+
+    int krc = zvp_lut_ensure_kernel_ready(ctx);
+    if (krc != 0) {
+        return krc;
+    }
+    if (!ctx->ops.sys_write_fd) {
+        return -ENOSYS;
+    }
+
+    zvp_lut_slot_packet_t pkt = *override_pkt;
+    pkt.slot_idx = 0u;
+
+    zvp_lut_adjust_t adj;
+    if (ctx->active_sel >= 1u && ctx->active_sel < ctx->num_slots) {
+        adj = ctx->adjust[ctx->active_sel];
+    } else {
+        memset(&adj, 0, sizeof(adj));
+        adj.strength10 = 10u;
+    }
+
+    ctx->pal_override_seq++;
+    uint32_t old_d = ctx->kernel_catalog_digest ? ctx->kernel_catalog_digest : ctx->bundle_digest;
+    uint32_t pal_d = 0x50410000u ^ (ctx->bundle_digest * 2654435761u) ^ ctx->pal_override_seq;
+    if (pal_d == old_d || pal_d == ctx->bundle_digest || pal_d == 0u) {
+        pal_d += 17u;
+    }
+
+    long rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_BEGIN | 1u, (uintptr_t)old_d);
+    if (rc == 0) {
+        rc = ctx->ops.sys_write_fd(ZVP_LUT_FD_LOAD, (uintptr_t)&pkt, sizeof(pkt));
+    }
+    if (rc == 0) {
+        rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_SELECT | 1u, (uintptr_t)zvp_lut_pack_adjust(adj));
+    }
+    if (rc == 0) {
+        rc = catalog_cmd(ctx, ZVP_LUT_CAT_HOT_COMMIT, (uintptr_t)pal_d);
+    }
+    if (rc != 0) {
+        (void)catalog_cmd(ctx, ZVP_LUT_CAT_HOT_ABORT, 0u);
+        ctx->last_catalog_rc = (int)rc;
+        return (int)rc;
+    }
+
+    ctx->kernel_catalog_digest = pal_d;
+    ctx->pal_override_active = true;
+    ctx->last_catalog_rc = 0;
+    ctx->last_apply_rc = 0;
+
+    if (refresh_ui_preview && ctx->active_sel < ctx->num_slots) {
+        refresh_preview_if_needed(ctx, ctx->active_sel);
+    }
+    return 0;
 }

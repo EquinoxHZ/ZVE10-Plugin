@@ -173,6 +173,10 @@ typedef struct zvp_lut_ctx {
     zvp_lut_preview_info_t last_preview;
     char     last_msg[128];
 
+    uint32_t kernel_catalog_digest; /* 当前内核实际生效的 catalog digest（含调色盘临时覆盖态） */
+    bool     pal_override_active;   /* true 表示内核当前处于调色盘单槽临时热覆盖状态 */
+    uint32_t pal_override_seq;      /* 单槽热覆盖递增序号，保证 digest 唯一性 */
+
     uint8_t  bundle_bytes[ZVP_LUT_BUNDLE_MAX_BYTES];
     zvp_lut_platform_ops_t ops;
 } zvp_lut_ctx_t;
@@ -216,6 +220,16 @@ int  zvp_lut_hot_import_bytes(zvp_lut_ctx_t *ctx,
                               int32_t preferred_sel,
                               bool is_embedded);
 int  zvp_lut_hot_import_item(zvp_lut_ctx_t *ctx, const zvp_lut_sd_item_t *item);
+
+/* 获取指定槽位解码后的原始数据包；sel==0（原厂）或不可用时返回 false */
+bool zvp_lut_get_base_slot_packet(const zvp_lut_ctx_t *ctx,
+                                  uint32_t sel,
+                                  zvp_lut_slot_packet_t *out_pkt);
+
+/* 调色盘单槽实时热覆盖接口：override_pkt 非空则单槽热覆盖；为 NULL 则恢复完整原包与 active_sel */
+int  zvp_lut_apply_palette_override(zvp_lut_ctx_t *ctx,
+                                    const zvp_lut_slot_packet_t *override_pkt,
+                                    bool refresh_ui_preview);
 
 #ifdef __cplusplus
 }
