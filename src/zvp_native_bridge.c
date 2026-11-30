@@ -7,6 +7,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <link.h>
+#include <pthread.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -31,6 +32,8 @@ __asm__(".symver dlsym, dlsym@GLIBC_2.4");
 #define ZVP_W0_LOG_MAX_BYTES (128u * 1024u)
 
 static uint64_t s_last_mono_ms = 0;
+static pthread_mutex_t s_mono_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t s_log_lock  = PTHREAD_MUTEX_INITIALIZER;
 
 static void append_and_fsync_log(const char *path, uint32_t max_bytes,
                                  const char *buf, size_t total, int do_fsync)
@@ -72,11 +75,13 @@ uint64_t zvp_monotonic_ms(void)
             now = (uint64_t)(uint32_t)tv[0] * 1000ull + (uint64_t)(uint32_t)tv[1] / 1000ull;
         }
     }
+    pthread_mutex_lock(&s_mono_lock);
     if (now < s_last_mono_ms) {
         now = s_last_mono_ms;
     } else {
         s_last_mono_ms = now;
     }
+    pthread_mutex_unlock(&s_mono_lock);
     return now;
 }
 
@@ -115,10 +120,12 @@ void zvp_logf(const char *fmt, ...)
     int is_crit = (strstr(buf, "[craw") != NULL || strstr(buf, "[w0_") != NULL ||
                    strstr(buf, "ui craw") != NULL || strstr(buf, "看门狗") != NULL ||
                    strstr(buf, "zve10plugin") != NULL);
+    pthread_mutex_lock(&s_log_lock);
     append_and_fsync_log(ZVP_LOG_PATH, ZVP_LOG_MAX_BYTES, buf, total, is_crit);
     if (is_crit) {
         append_and_fsync_log(ZVP_W0_LOG_PATH, ZVP_W0_LOG_MAX_BYTES, buf, total, 1);
     }
+    pthread_mutex_unlock(&s_log_lock);
 }
 
 /* ============================================================================

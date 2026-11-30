@@ -26,6 +26,7 @@ extern "C" {
 #define ZVP_CAL_VPH_PA_SLOT0_LUT     0x044c0eecu /* 256B LUT 槽位 (Ch0=+0x00, Ch1=+0x50, Ch2=+0xa0) */
 #define ZVP_CAL_VPH_PA_SLOT0_MTX     0x044be732u /* 112B Matrix 槽位 (MatrixA=+0x2a..+0x3a) */
 #define ZVP_CAL_VPH_PA_SLOT0_MTXA    (ZVP_CAL_VPH_PA_SLOT0_MTX + 0x2au) /* 0x044be75c: 9*uint16_t */
+#define ZVP_CAL_VPH_SRC_COUNT        16u         /* 当前激活面板在 .data 段的 16 对源模板 */
 
 #define ZVP_CAL_LUT_POINTS           33u
 #define ZVP_CAL_LUT_CH_STRIDE        0x50u       /* 80 字节 (实际前 66 字节为 33 x uint16_t) */
@@ -112,7 +113,7 @@ typedef struct zvp_color_cal_ctx {
     bool     compare_original; /* 仅内存态“一键对比原色”开关，不覆盖已调参数 */
     bool     cfg_dirty;
     uint64_t cfg_dirty_ms;
-    uint64_t last_guard_poll_ms;
+    uint64_t last_retry_ms;
 
     uint8_t          preset_idx;
     zvp_cal_params_t params;
@@ -122,6 +123,14 @@ typedef struct zvp_color_cal_ctx {
     /* 最近一次成功下发到 Slot 0 的目标包，用于防覆盖指纹比对 */
     zvp_cal_hw_payload_t applied_slot0;
     bool                 has_applied;
+
+    /* av-cam.bin .data 段 16 对活跃源模板备份与固化状态 */
+    bool                 src_probed;
+    bool                 src_patched;
+    uint8_t              src_active_count;
+    uint8_t              src_active[ZVP_CAL_VPH_SRC_COUNT];
+    zvp_cal_hw_payload_t src_factory[ZVP_CAL_VPH_SRC_COUNT];
+    zvp_cal_hw_payload_t src_applied[ZVP_CAL_VPH_SRC_COUNT];
 
     uint32_t reapply_count;
     int      last_apply_rc;
@@ -149,6 +158,8 @@ int  zvp_color_cal_toggle_compare(zvp_color_cal_ctx_t *ctx, uint64_t now_ms);
 int  zvp_color_cal_select_preset(zvp_color_cal_ctx_t *ctx, uint8_t preset_idx, bool persist_cfg, uint64_t now_ms);
 int  zvp_color_cal_step_param(zvp_color_cal_ctx_t *ctx, zvp_cal_param_t param, int delta, uint64_t now_ms);
 int  zvp_color_cal_reset_params(zvp_color_cal_ctx_t *ctx, bool persist_cfg, uint64_t now_ms);
+int  zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx);
+bool zvp_color_cal_needs_fast_tick(const zvp_color_cal_ctx_t *ctx);
 void zvp_color_cal_tick(zvp_color_cal_ctx_t *ctx, uint64_t now_ms);
 int  zvp_color_cal_flush_cfg(zvp_color_cal_ctx_t *ctx);
 int  zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg);

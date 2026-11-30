@@ -41,10 +41,10 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
   Non-destructive live-view framing masks (`2.39:1`, `2.35:1`, `16:9`, `4:3`, `1:1`, `9:16`, etc.) with adjustable mask opacity and rule-of-thirds overlay lines.
 
 - **🖥️ 11-bit Real-Time Display Calibration · LCD-Only**  
-  Drives the on-camera display pipeline (3×3 color matrix + 3×33 1D LUT) in RAM only, improving rear-LCD viewing accuracy **without altering recorded JPG/RAW stills or video files**. Supports 8-axis tuning (Temperature, Tint, Saturation, Contrast, Gamma, R/G/B gains from `-30` to `+30`), presets (`D65 Standard`, `Apple P3`, `Cool Clear`, `High Contrast`, `Low Sat`), one-tap original comparison, and automatic re-apply across UI switches.
+  Drives the on-camera display pipeline (3×3 color matrix + 3×33 1D LUT) in RAM only, improving rear-LCD viewing accuracy **without altering recorded JPG/RAW stills or video files**. Supports 8-axis tuning (Temperature, Tint, Saturation, Contrast, Gamma, R/G/B gains from `-30` to `+30`), presets (`D65 Standard`, `Apple P3`, `Cool Clear`, `High Contrast`, `Low Sat`), and one-tap original comparison, persisting cleanly across playback and half-press AF via `.data` source-template patching with zero background polling.
 
-- **📶 5GHz Wi-Fi Unlock · Faster Transfers**  
-  Break free from the stock 2.4GHz speed cap. Enable 5GHz Wi-Fi with one tap and choose between `Auto` or 9 channels (`36, 40, 44, 48, 149, 153, 157, 161, 165`) for faster, more reliable transfers to your phone or computer.
+- **📶 One-Tap 5GHz Wi-Fi Toggle · China-Standard Auto Band**  
+  Toggle 5GHz / stock 2.4GHz Wi-Fi directly inside **Settings & Safety** without patching stock menus, using standard China-region 5GHz `Auto` band selection for reliable transfers.
 
 - **🔊 Custom Shutter Sounds · Per-Frame Burst Trigger & Shooting Mini Widget**  
   Includes 2 built-in presets (**Crisp Shutter** and **Electronic Chime**) and loads SD card `.WAV` files; hooks OSAL exposure notifications so **both single shots and continuous burst frames (mechanical/silent)** trigger synced shutter sounds per frame, with an optional shooting mini widget for quick switching.
@@ -108,20 +108,18 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
 
 ## 📋 Feature Roadmap
 
-The main menu contains **10 entries**. **Filter (Creative Look + LUT)**, **5G WiFi**, **Shutter Sound**, **Color Cal (Display Calibration)**, **Aspect Ratio**, and **Settings (including Native Menu/Fn Touch)** are ready for daily use:
+The main menu contains **8 entries**. **Filter (Creative Look + LUT)**, **Shutter Sound**, **Aspect Ratio**, **Color Cal (Display Calibration)**, and **Settings (including 5GHz Wi-Fi Toggle, Native Menu/Fn Touch & Safe Reset)** are ready for daily use:
 
 | # | Menu Entry | Status | Description |
 | :---: | :--- | :---: | :--- |
-| 1 | **Filter (`滤镜`)** | ✅ Ready | Creative Look + LUT unified: 18-look default & 12-look Fuji built-ins, 7-axis tuning, SD `.bin` hot-import |
+| 1 | **Filter (`滤镜`)** | ✅ Ready | Creative Look + LUT unified: 18-look default & 12-look Fuji built-ins, 7-axis tuning, Palette/WB pad, SD `.bin` hot-import |
 | 2 | **Shutter Sound (`快门音`)** | ✅ Ready | 2 built-in presets, SD WAV, per-frame burst trigger, and shooting mini widget |
 | 3 | **Aspect Ratio (`比例`)** | ✅ Ready | 12 framing ratio masks, adjustable opacity, and rule-of-thirds guides |
-| 4 | **Color Cal (`校色`)** | ✅ Ready | 11-bit LCD-only display calibration (8 axes, 5 presets, one-tap original compare) |
-| 5 | **5G WiFi** | ✅ Ready | One-tap 5GHz unlock with `Auto` and 9 selectable channels |
-| 6 | **2K cRAW (`cRAW`)** | 🧪 Experimental | Experimental 2K in-memory cRAW test controls and telemetry |
-| 7 | **Share (`共享`)** | 🚧 Planned | Reserved menu slot; planned for LAN / FTP photo transfer |
-| 8 | **USB Rec (`外录`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
-| 9 | **Oversampling (`超采`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
-| 10 | **Settings (`设置`)** | ✅ Ready | C1 trigger mode, 180° flip adaptation, Native Menu/Fn touch toggle, and full safe reset |
+| 4 | **Color Cal (`校色`)** | ✅ Ready | 11-bit LCD-only display calibration (8 axes, 5 presets, one-tap compare, zero-flicker `.data` source patching) |
+| 5 | **2K cRAW (`cRAW`)** | 🧪 Experimental | Experimental 2K in-memory cRAW test controls and telemetry |
+| 6 | **USB Rec (`外录`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
+| 7 | **Oversampling (`超采`)** | 🚧 Planned | Reserved menu slot; coming in a future update |
+| 8 | **Settings (`设置`)** | ✅ Ready | 5GHz Wi-Fi toggle (China Auto), C1 trigger mode, 180° flip adaptation, Native Menu/Fn touch toggle, and full safe reset |
 
 ---
 
@@ -131,7 +129,7 @@ Safety and reversibility come first. You can return to 100% stock camera behavio
 
 1. **No Card, No Plugin**: If no SD card is inserted at boot, the plugin stays completely inactive.
 2. **SD Card Kill-Switch (`ZVP_OFF`)**: Create an empty file named `ZVP_OFF` (no extension) in the root folder of your SD card to disable the plugin on startup.
-3. **One-Click Safe Reset**: In **Settings & Safety**, tap **Safe Reset** twice within 3 seconds to revert Wi-Fi settings, shutter sounds, and button preferences back to stock defaults.
+3. **One-Click Safe Reset**: In **Settings & Safety**, tap **Safe Reset** twice within 3 seconds to revert LUTs/Palette, Display Calibration, Wi-Fi settings, shutter sounds, and button preferences back to stock defaults.
 
 > [!CAUTION]
 > **Disclaimer**: This is an unofficial experimental plugin built exclusively for the first-generation **Sony ZV-E10 (`ILCE-ZV-E10`)**. It does not support the ZV-E10 II or other camera models. Back up your camera settings before use; you assume all risks.

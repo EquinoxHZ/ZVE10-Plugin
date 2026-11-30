@@ -193,8 +193,12 @@ static void set_focus_obj(zvp_ui_t *ui, lv_obj_t *target)
         if (ui->lut_list && lv_obj_get_parent(target) == ui->lut_list) {
             lv_obj_scroll_to_view(target, LV_ANIM_OFF);
         }
-        if (ui->pages[ZVP_PAGE_SETTINGS] && lv_obj_get_parent(target) == ui->pages[ZVP_PAGE_SETTINGS]) {
-            lv_obj_scroll_to_view(target, LV_ANIM_OFF);
+        if (ui->pages[ZVP_PAGE_SETTINGS]) {
+            if (lv_obj_get_parent(target) == ui->pages[ZVP_PAGE_SETTINGS]) {
+                lv_obj_scroll_to_view(target, LV_ANIM_OFF);
+            } else if (target == ui->btn_recovery && lv_obj_get_parent(target)) {
+                lv_obj_scroll_to_view(lv_obj_get_parent(target), LV_ANIM_OFF);
+            }
         }
         if (ui->input_group && lv_obj_get_group(target) == ui->input_group) {
             lv_group_focus_obj(target);
@@ -214,20 +218,6 @@ static void trigger_wifi5g_toggle(zvp_runtime_t *rt, const char *src)
     zvp_runtime_save_prefs();
     zvp_logf("ui wifi5g toggle -> next=%d rc=%d state=%d src=%s (tp=(%d,%d) key=0x%x)",
              next ? 1 : 0, rc, (int)rt->wifi.state, src ? src : "?",
-             (int)rt->diag_last_tp_x, (int)rt->diag_last_tp_y, (unsigned)rt->diag_last_key_w0);
-    zvp_ui_refresh(&rt->ui);
-}
-
-static void trigger_channel_select(zvp_runtime_t *rt, uint8_t ch, const char *src)
-{
-    if (!rt) return;
-    if (!rt->wifi.enabled) {
-        zvp_wifi5g_set_enabled(&rt->wifi, true);
-    }
-    int rc = zvp_wifi5g_select_channel(&rt->wifi, ch);
-    zvp_runtime_save_prefs();
-    zvp_logf("ui channel select -> ch=%u rc=%d state=%d src=%s (tp=(%d,%d) key=0x%x)",
-             (unsigned)ch, rc, (int)rt->wifi.state, src ? src : "?",
              (int)rt->diag_last_tp_x, (int)rt->diag_last_tp_y, (unsigned)rt->diag_last_key_w0);
     zvp_ui_refresh(&rt->ui);
 }
@@ -981,15 +971,6 @@ static void on_wifi_badge_clicked(lv_event_t *e)
     trigger_wifi5g_toggle(rt, "touch");
 }
 
-static void on_channel_clicked(lv_event_t *e)
-{
-    zvp_runtime_t *rt = zvp_runtime_get();
-    if (!rt) return;
-    set_focus_obj(&rt->ui, lv_event_get_target_obj(e));
-    uintptr_t ch = (uintptr_t)lv_event_get_user_data(e);
-    trigger_channel_select(rt, (uint8_t)ch, "touch");
-}
-
 static void on_c1_mode_focus_clicked(lv_event_t *e)
 {
     zvp_runtime_t *rt = zvp_runtime_get();
@@ -1436,67 +1417,6 @@ static void on_recovery_clicked(lv_event_t *e)
  * 界面构建：全透明底 + 左侧 164px 一级菜单 + 右侧 452px 大字大热区二级区
  * ========================================================================== */
 
-static void build_wifi5g_page(zvp_ui_t *ui, lv_obj_t *page)
-{
-    lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(page, 10, 0);
-
-    /* 1. 5GHz 总开关整行大卡片（430x94，点文字选中、点右侧胶囊直接开关） */
-    ui->btn_wifi_card = create_click_card(page, 430, 94);
-    lv_obj_set_flex_flow(ui->btn_wifi_card, LV_FLEX_FLOW_ROW);
-    lv_obj_set_flex_align(ui->btn_wifi_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
-    lv_obj_add_event_cb(ui->btn_wifi_card, on_wifi_card_focus_clicked, LV_EVENT_CLICKED, NULL);
-
-    lv_obj_t *sw_txt_box = lv_obj_create(ui->btn_wifi_card);
-    lv_obj_remove_style_all(sw_txt_box);
-    lv_obj_set_size(sw_txt_box, 274, 70);
-    lv_obj_set_flex_flow(sw_txt_box, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(sw_txt_box, 4, 0);
-    lv_obj_clear_flag(sw_txt_box, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(sw_txt_box, LV_OBJ_FLAG_SCROLLABLE);
-    make_label(sw_txt_box, ZVP_TR("解锁 5GHz 频段", "Unlock 5GHz Band"), &zvp_font_zh24, ZVP_COLOR_WHITE);
-    ui->lbl_wifi_status = make_label(sw_txt_box, ZVP_TR("待机 (原厂 2.4GHz)", "Standby (Stock 2.4GHz)"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
-
-    ui->badge_wifi5g = make_state_badge(ui->btn_wifi_card, 114, 54, ZVP_TR("已关闭", "OFF"), &ui->lbl_wifi5g_badge);
-    lv_obj_add_flag(ui->badge_wifi5g, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_add_event_cb(ui->badge_wifi5g, on_wifi_badge_clicked, LV_EVENT_CLICKED, NULL);
-
-    /* 2. 频段与全信道大卡片（430x338，5x2 超大触控按钮） */
-    lv_obj_t *ch_card = create_card(page, 430, 338);
-    lv_obj_set_flex_flow(ch_card, LV_FLEX_FLOW_COLUMN);
-    lv_obj_set_style_pad_row(ch_card, 12, 0);
-
-    make_label(ch_card, ZVP_TR("频段与信道", "Band & Channel"), &zvp_font_zh24, ZVP_COLOR_WHITE);
-
-    ui->ch_grid = lv_obj_create(ch_card);
-    lv_obj_remove_style_all(ui->ch_grid);
-    lv_obj_set_size(ui->ch_grid, 402, 266);
-    lv_obj_set_flex_flow(ui->ch_grid, LV_FLEX_FLOW_ROW_WRAP);
-    lv_obj_set_style_pad_row(ui->ch_grid, 14, 0);
-    lv_obj_set_style_pad_column(ui->ch_grid, 8, 0);
-    lv_obj_clear_flag(ui->ch_grid, LV_OBJ_FLAG_CLICKABLE);
-    lv_obj_clear_flag(ui->ch_grid, LV_OBJ_FLAG_SCROLLABLE);
-
-    size_t cnt = 0;
-    const uint8_t *channels = zvp_wifi5g_get_channels(&cnt);
-    for (size_t i = 0; i < cnt && i < ZVP_WIFI5G_CHANNEL_COUNT; ++i) {
-        lv_obj_t *btn = lv_button_create(ui->ch_grid);
-        lv_obj_set_size(btn, 74, 118);
-        style_mono_btn(btn);
-        lv_obj_add_event_cb(btn, on_channel_clicked, LV_EVENT_CLICKED, (void *)(uintptr_t)channels[i]);
-
-        char buf[16];
-        if (channels[i] == ZVP_WIFI_CH_AUTO) {
-            snprintf(buf, sizeof(buf), "Auto");
-        } else {
-            snprintf(buf, sizeof(buf), "%u", (unsigned)channels[i]);
-        }
-        lv_obj_t *lbl = make_label(btn, buf, &zvp_font_zh24, ZVP_COLOR_WHITE);
-        lv_obj_center(lbl);
-        ui->ch_btns[i] = btn;
-    }
-}
-
 static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
 {
     lv_obj_set_flex_flow(page, LV_FLEX_FLOW_COLUMN);
@@ -1575,7 +1495,27 @@ static void build_settings_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_add_flag(ui->badge_palette, LV_OBJ_FLAG_CLICKABLE);
     lv_obj_add_event_cb(ui->badge_palette, on_palette_badge_clicked, LV_EVENT_CLICKED, NULL);
 
-    /* 5. 安全复位大卡片 */
+    /* 5. 5GHz Wi-Fi（固定中国地区 XR76/143）开关卡片 */
+    ui->btn_wifi_card = create_click_card(page, 430, 82);
+    lv_obj_set_flex_flow(ui->btn_wifi_card, LV_FLEX_FLOW_ROW);
+    lv_obj_set_flex_align(ui->btn_wifi_card, LV_FLEX_ALIGN_SPACE_BETWEEN, LV_FLEX_ALIGN_CENTER, LV_FLEX_ALIGN_CENTER);
+    lv_obj_add_event_cb(ui->btn_wifi_card, on_wifi_card_focus_clicked, LV_EVENT_CLICKED, NULL);
+
+    lv_obj_t *wifi_txt = lv_obj_create(ui->btn_wifi_card);
+    lv_obj_remove_style_all(wifi_txt);
+    lv_obj_set_size(wifi_txt, 274, 60);
+    lv_obj_set_flex_flow(wifi_txt, LV_FLEX_FLOW_COLUMN);
+    lv_obj_set_style_pad_row(wifi_txt, 2, 0);
+    lv_obj_clear_flag(wifi_txt, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_clear_flag(wifi_txt, LV_OBJ_FLAG_SCROLLABLE);
+    make_label(wifi_txt, ZVP_TR("5GHz Wi-Fi (中国区)", "5GHz Wi-Fi (CN)"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_wifi_status = make_label(wifi_txt, ZVP_TR("待机 (原厂 2.4GHz)", "Standby (Stock 2.4GHz)"), &zvp_font_zh18, ZVP_COLOR_TEXT_SUB);
+
+    ui->badge_wifi5g = make_state_badge(ui->btn_wifi_card, 114, 48, ZVP_TR("已关闭", "OFF"), &ui->lbl_wifi5g_badge);
+    lv_obj_add_flag(ui->badge_wifi5g, LV_OBJ_FLAG_CLICKABLE);
+    lv_obj_add_event_cb(ui->badge_wifi5g, on_wifi_badge_clicked, LV_EVENT_CLICKED, NULL);
+
+    /* 6. 安全复位大卡片 */
     lv_obj_t *rec_card = create_card(page, 430, 116);
     lv_obj_set_flex_flow(rec_card, LV_FLEX_FLOW_COLUMN);
     lv_obj_set_style_pad_row(rec_card, 6, 0);
@@ -2489,9 +2429,7 @@ void zvp_ui_build(zvp_ui_t *ui)
         ZVP_TR("快门音", "Sound"),
         ZVP_TR("比例", "Ratio"),
         ZVP_TR("校色", "Color"),
-        "5G WiFi",
         "cRAW",
-        ZVP_TR("共享", "Share"),
         ZVP_TR("外录", "Rec"),
         ZVP_TR("超采", "HiRes"),
         ZVP_TR("设置", "Setup")
@@ -2540,9 +2478,8 @@ void zvp_ui_build(zvp_ui_t *ui)
         ui->pages[i] = p;
     }
 
-    /* 共享 / 外录 / 超采 暂无功能，二级菜单保持留空 */
+    /* 外录 / 超采 暂无功能，二级菜单保持留空 */
     build_lut_page(ui, ui->pages[ZVP_PAGE_LUT]);
-    build_wifi5g_page(ui, ui->pages[ZVP_PAGE_WIFI5G]);
     build_custom_shutter_page(ui, ui->pages[ZVP_PAGE_CUSTOM_SHUTTER]);
     build_color_cal_page(ui, ui->pages[ZVP_PAGE_COLOR_CAL]);
     build_aspect_page(ui, ui->pages[ZVP_PAGE_ASPECT_RATIO]);
@@ -2713,8 +2650,6 @@ bool zvp_ui_handle_nav_key(zvp_ui_t *ui, uint32_t act_mask)
                     lut_focus_slot_or_cat(ui, &rt->lut);
                     zvp_ui_refresh(ui);
                     return true;
-                } else if (i == ZVP_PAGE_WIFI5G) {
-                    first = ui->btn_wifi_card;
                 } else if (i == ZVP_PAGE_CUSTOM_SHUTTER) {
                     first = ui->btn_shutter_enable;
                 } else if (i == ZVP_PAGE_COLOR_CAL) {
@@ -2881,70 +2816,6 @@ bool zvp_ui_handle_nav_key(zvp_ui_t *ui, uint32_t act_mask)
         }
 
         lut_focus_slot_or_cat(ui, &rt->lut);
-        return true;
-    }
-
-    /* 2. 焦点位于右侧 Page 0 (5GHz Wi-Fi) */
-    if (ui->active_page == ZVP_PAGE_WIFI5G) {
-        if (cur == ui->btn_wifi_card) {
-            if (act_mask & ZVP_ACT_NAV_LEFT) {
-                set_focus_obj(ui, ui->nav_btns[ZVP_PAGE_WIFI5G]);
-            } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
-                set_focus_obj(ui, ui->ch_btns[0]);
-            } else if (act_mask & ZVP_ACT_DIAL_PREV) {
-                set_focus_obj(ui, ui->ch_btns[ZVP_WIFI5G_CHANNEL_COUNT - 1]);
-            } else if (act_mask & ZVP_ACT_NAV_ENTER) {
-                trigger_wifi5g_toggle(rt, "key");
-            }
-            return true;
-        }
-
-        for (size_t i = 0; i < ZVP_WIFI5G_CHANNEL_COUNT; ++i) {
-            if (cur == ui->ch_btns[i]) {
-                if (act_mask & ZVP_ACT_NAV_ENTER) {
-                    size_t cnt = 0;
-                    const uint8_t *chs = zvp_wifi5g_get_channels(&cnt);
-                    if (i < cnt) {
-                        trigger_channel_select(rt, chs[i], "key");
-                    }
-                } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
-                    if (i + 1 < ZVP_WIFI5G_CHANNEL_COUNT) {
-                        set_focus_obj(ui, ui->ch_btns[i + 1]);
-                    } else {
-                        set_focus_obj(ui, ui->btn_wifi_card);
-                    }
-                } else if (act_mask & ZVP_ACT_DIAL_PREV) {
-                    if (i == 0) {
-                        set_focus_obj(ui, ui->btn_wifi_card);
-                    } else {
-                        set_focus_obj(ui, ui->ch_btns[i - 1]);
-                    }
-                } else if (act_mask & ZVP_ACT_NAV_LEFT) {
-                    if (i == 0 || i == 5) {
-                        set_focus_obj(ui, ui->nav_btns[ZVP_PAGE_WIFI5G]);
-                    } else {
-                        set_focus_obj(ui, ui->ch_btns[i - 1]);
-                    }
-                } else if (act_mask & ZVP_ACT_NAV_RIGHT) {
-                    if (i + 1 < ZVP_WIFI5G_CHANNEL_COUNT) {
-                        set_focus_obj(ui, ui->ch_btns[i + 1]);
-                    }
-                } else if (act_mask & ZVP_ACT_NAV_UP) {
-                    if (i < 5) {
-                        set_focus_obj(ui, ui->btn_wifi_card);
-                    } else {
-                        set_focus_obj(ui, ui->ch_btns[i - 5]);
-                    }
-                } else if (act_mask & ZVP_ACT_NAV_DOWN) {
-                    if (i + 5 < ZVP_WIFI5G_CHANNEL_COUNT) {
-                        set_focus_obj(ui, ui->ch_btns[i + 5]);
-                    }
-                }
-                return true;
-            }
-        }
-
-        set_focus_obj(ui, ui->btn_wifi_card);
         return true;
     }
 
@@ -3167,9 +3038,21 @@ bool zvp_ui_handle_nav_key(zvp_ui_t *ui, uint32_t act_mask)
             } else if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
                 set_focus_obj(ui, ui->btn_native_touch);
             } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
-                set_focus_obj(ui, ui->btn_recovery);
+                set_focus_obj(ui, ui->btn_wifi_card);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
                 trigger_palette_toggle(rt, "key");
+            }
+            return true;
+        }
+        if (cur == ui->btn_wifi_card) {
+            if (act_mask & ZVP_ACT_NAV_LEFT) {
+                set_focus_obj(ui, ui->nav_btns[ZVP_PAGE_SETTINGS]);
+            } else if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
+                set_focus_obj(ui, ui->btn_palette_card);
+            } else if (act_mask & (ZVP_ACT_NAV_DOWN | ZVP_ACT_DIAL_NEXT)) {
+                set_focus_obj(ui, ui->btn_recovery);
+            } else if (act_mask & ZVP_ACT_NAV_ENTER) {
+                trigger_wifi5g_toggle(rt, "key");
             }
             return true;
         }
@@ -3177,7 +3060,7 @@ bool zvp_ui_handle_nav_key(zvp_ui_t *ui, uint32_t act_mask)
             if (act_mask & ZVP_ACT_NAV_LEFT) {
                 set_focus_obj(ui, ui->nav_btns[ZVP_PAGE_SETTINGS]);
             } else if (act_mask & (ZVP_ACT_NAV_UP | ZVP_ACT_DIAL_PREV)) {
-                set_focus_obj(ui, ui->btn_palette_card);
+                set_focus_obj(ui, ui->btn_wifi_card);
             } else if (act_mask & ZVP_ACT_DIAL_NEXT) {
                 set_focus_obj(ui, ui->btn_c1_mode);
             } else if (act_mask & ZVP_ACT_NAV_ENTER) {
@@ -3473,24 +3356,11 @@ void zvp_ui_refresh(zvp_ui_t *ui)
         }
     }
 
-    /* 5GHz 状态更新 */
-    set_badge_checked(ui->badge_wifi5g, ui->lbl_wifi5g_badge,
-                      rt->wifi.enabled, rt->wifi.enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
-    lv_obj_set_style_opa(ui->ch_grid, rt->wifi.enabled ? LV_OPA_COVER : 175, 0);
-    lv_label_set_text(ui->lbl_wifi_status, rt->wifi.last_msg);
-
-    size_t cnt = 0;
-    const uint8_t *chs = zvp_wifi5g_get_channels(&cnt);
-    for (size_t i = 0; i < cnt && i < ZVP_WIFI5G_CHANNEL_COUNT; ++i) {
-        lv_obj_t *btn = ui->ch_btns[i];
-        lv_obj_t *lbl = lv_obj_get_child(btn, 0);
-        if (rt->wifi.enabled && rt->wifi.selected_channel == chs[i]) {
-            lv_obj_add_state(btn, LV_STATE_CHECKED);
-            if (lbl) lv_obj_set_style_text_color(lbl, ZVP_COLOR_BG_BLACK, 0);
-        } else {
-            lv_obj_clear_state(btn, LV_STATE_CHECKED);
-            if (lbl) lv_obj_set_style_text_color(lbl, ZVP_COLOR_WHITE, 0);
-        }
+    /* 5GHz 状态更新（设置页卡片） */
+    if (ui->btn_wifi_card) {
+        set_badge_checked(ui->badge_wifi5g, ui->lbl_wifi5g_badge,
+                          rt->wifi.enabled, rt->wifi.enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
+        lv_label_set_text(ui->lbl_wifi_status, rt->wifi.last_msg);
     }
 
     /* 自定义快门音页及小悬浮窗更新 */

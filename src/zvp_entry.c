@@ -215,7 +215,7 @@ void zvp_runtime_save_prefs(void)
     cfg.magic = ZVP_PREFS_MAGIC;
     cfg.version = ZVP_PREFS_VERSION;
     cfg.wifi5g_enabled = g_rt.wifi.enabled ? 1u : 0u;
-    cfg.selected_channel = g_rt.wifi.selected_channel;
+    cfg.selected_channel = ZVP_WIFI_CH_AUTO;
     cfg.c1_mode = (uint8_t)g_rt.input.c1_mode;
     cfg.auto_flip = g_rt.input.auto_flip ? 1u : 0u;
     cfg.orig_saved = g_rt.wifi.backup_initialized ? 1u : 0u;
@@ -339,9 +339,6 @@ static void load_prefs_and_apply(void)
         g_rt.wifi.backup_initialized = true;
     }
 
-    if (zvp_wifi5g_is_valid_channel(cfg.selected_channel)) {
-        (void)zvp_wifi5g_select_channel(&g_rt.wifi, cfg.selected_channel);
-    }
     if (cfg.wifi5g_enabled) {
         (void)zvp_wifi5g_set_enabled(&g_rt.wifi, true);
     }
@@ -585,11 +582,13 @@ static void ensure_boot_evaluated_ui_thread(uint64_t now)
     zvp_bridge_init_color_cal_ops(&ccops);
     zvp_color_cal_init(&g_rt.color_cal, &ccops);
     int cal_boot_rc = zvp_color_cal_boot_activate(&g_rt.color_cal);
-    zvp_logf("[cal] boot activate rc=%d cap=%d en=%d preset=%u",
+    zvp_logf("[cal] boot activate rc=%d cap=%d en=%d preset=%u src=%u patched=%d",
              cal_boot_rc,
              g_rt.color_cal.factory_captured ? 1 : 0,
              g_rt.color_cal.enabled ? 1 : 0,
-             (unsigned)g_rt.color_cal.preset_idx);
+             (unsigned)g_rt.color_cal.preset_idx,
+             (unsigned)g_rt.color_cal.src_active_count,
+             g_rt.color_cal.src_patched ? 1 : 0);
 
     zvp_input_init(&g_rt.input, c1_code);
     zvp_palette_init(&g_rt.palette);
@@ -790,6 +789,11 @@ static void process_sound_resume_if_needed(uint64_t now)
     uint32_t pwr_seq = __atomic_load_n(&g_rt.power_resume_seq, __ATOMIC_ACQUIRE);
     if (pwr_seq != g_rt.handled_power_resume_seq) {
         g_rt.handled_power_resume_seq = pwr_seq;
+        if (zvp_color_cal_verify_once(&g_rt.color_cal) > 0) {
+            zvp_logf("[cal] 休眠唤醒后检测到重置，已重刷源模板 (#%u src=%u)",
+                     (unsigned)g_rt.color_cal.reapply_count,
+                     (unsigned)g_rt.color_cal.src_active_count);
+        }
         if (g_rt.shutter_sound_enabled || g_rt.sound.prepared) {
             uint64_t pwr_ms = __atomic_load_n(&g_rt.power_resume_ms, __ATOMIC_ACQUIRE);
             uint64_t base = (pwr_ms > now) ? pwr_ms : now;
@@ -1079,8 +1083,10 @@ static void runtime_on_animate_at(uint64_t now)
     uint32_t prev_cal_reapply = g_rt.color_cal.reapply_count;
     zvp_color_cal_tick(&g_rt.color_cal, now);
     if (g_rt.color_cal.reapply_count != prev_cal_reapply) {
-        zvp_logf("[cal] 检测到固件重置 Slot0，已自动重注并刷新 (#%u)",
-                 (unsigned)g_rt.color_cal.reapply_count);
+        zvp_logf("[cal] 延迟就绪补刷完成 (#%u src=%u patched=%d)",
+                 (unsigned)g_rt.color_cal.reapply_count,
+                 (unsigned)g_rt.color_cal.src_active_count,
+                 g_rt.color_cal.src_patched ? 1 : 0);
     }
 
     uint64_t lut_t0 = zvp_monotonic_ms();
@@ -1153,7 +1159,7 @@ void zvp_runtime_on_animate(void)
     runtime_on_animate_at(zvp_monotonic_ms());
 }
 
-static bool runtime_needs_fast_tick(const zvp_runtime_t *rt)
+static bool runtime_needs_fast_tick(const zvp_runtime_t *rt, uint64_t now)
 {
     if (!rt) {
         return false;
@@ -1161,7 +1167,7 @@ static bool runtime_needs_fast_tick(const zvp_runtime_t *rt)
     if (zvp_input_has_active_overlay(&rt->input) ||
         rt->input.c1_is_down || rt->input.fn_is_down ||
         rt->lut.cfg_dirty || rt->pal_prefs_dirty_ms != 0u ||
-        rt->color_cal.cfg_dirty || rt->sound_resume_armed ||
+        zvp_color_cal_needs_fast_tick(&rt->color_cal) || rt->sound_resume_armed ||
         rt->rec.phase == ZVP_REC_ARMED || !rt->guard_cleared) {
         return true;
     }
@@ -1206,7 +1212,7 @@ void zvp_runtime_ui_frame_tick(void)
         bool has_pending = (g_rt.q_head != g_rt.q_tail) ||
                            (g_rt.tp_head != g_rt.tp_tail) ||
                            g_rt.touch_dirty || g_rt.flip_dirty;
-        uint64_t tick_interval = (has_pending || runtime_needs_fast_tick(&g_rt)) ? 16u : 100u;
+        uint64_t tick_interval = (has_pending || runtime_needs_fast_tick(&g_rt, now)) ? 16u : 100u;
         if (has_pending || g_rt.last_anim_ms == 0u || (now - g_rt.last_anim_ms) >= tick_interval) {
             g_rt.last_anim_ms = now;
             g_rt.bridge.anim_ticks++;

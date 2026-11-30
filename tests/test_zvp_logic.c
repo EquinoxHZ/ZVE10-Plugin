@@ -206,7 +206,7 @@ static void test_gate_logic(void)
     assert(zvp_gate_evaluate_boot(&ops, 300, 100) == ZVP_GATE_ALLOW);
 }
 
-static void test_wifi5g_channels_lazy_patch_and_recovery(void)
+static void test_wifi5g_cn_lazy_patch_and_recovery(void)
 {
     reset_mocks();
     zvp_wifi5g_platform_ops_t pops = {
@@ -215,14 +215,7 @@ static void test_wifi5g_channels_lazy_patch_and_recovery(void)
     zvp_wifi5g_ctx_t wifi;
     zvp_wifi5g_init(&wifi, &pops);
 
-    size_t ch_cnt = 0;
-    const uint8_t *chs = zvp_wifi5g_get_channels(&ch_cnt);
-    assert(ch_cnt == 10);
-    assert(chs[0] == 0xFF && chs[1] == 36 && chs[9] == 165);
-    assert(zvp_wifi5g_is_valid_channel(149));
-    assert(!zvp_wifi5g_is_valid_channel(52)); /* 非白名单信道必须拒绝 */
-
-    /* 模拟 libNetService.so 懒加载场景 */
+    /* 模拟 libNetService.so 懒加载场景，默认固定中国区 XR76/143 + Auto 信道 */
     g_mock_netsvc_loaded = false;
     assert(zvp_wifi5g_set_enabled(&wifi, true) == 0);
     assert(wifi.state == ZVP_PATCH_WAIT_NETSVC);
@@ -241,12 +234,6 @@ static void test_wifi5g_channels_lazy_patch_and_recovery(void)
     assert(wifi.net_patched);
     assert(memcmp(g_mock_netsvc_mem, ZVP_PATCH_ISVALID_5GHZ, 4) == 0);
     assert(g_mock_caution_mem[0] == ZVP_PATCH_CAUTION_BYTE);
-
-    /* 选择信道 149 并验证写入 pair={band=2, ch=149} */
-    assert(zvp_wifi5g_select_channel(&wifi, 149) == 0);
-    assert(g_mock_bk_ap_pair[0] == ZVP_WIFI_BAND_5G);
-    assert(g_mock_bk_ap_pair[1] == 149);
-    assert(g_mock_bk_5g_enable_write_count == 0);
 
     /* 关闭 5GHz 后再开启：先验证恢复至原厂 2.4GHz {1, 6} 及原厂 NVRAM 0x09/0x09/0x00 */
     assert(zvp_wifi5g_set_enabled(&wifi, false) == 0);
@@ -2219,6 +2206,10 @@ static int mock_cal_phys_read(uint32_t pa, void *out_buf, size_t len)
         *(uint32_t *)out_buf = g_mock_cal_dirty_slot;
         return 0;
     }
+    if (pa == ZVP_CAL_VPH_PA_ACTIVE_SLOT && len == 4u) {
+        *(uint32_t *)out_buf = 0u;
+        return 0;
+    }
     return -1;
 }
 
@@ -2366,12 +2357,20 @@ static void test_color_cal_logic(void)
     zvp_color_cal_tick(&ctx, 1400u + 700u);
     assert(!ctx.cfg_dirty && g_mock_cal_cfg_exists);
 
+    /* 默认正常运行期 tick 不再周期性读取/重刷 Slot0 (0 后台耗电) */
     init_mock_factory_slot0();
     zvp_color_cal_tick(&ctx, 3000u);
+    assert(ctx.reapply_count == 0u);
+    assert(!zvp_color_cal_needs_fast_tick(&ctx));
+
+    /* 仅当电源唤醒等显式触发 verify_once 时按需检查并重注 */
+    assert(zvp_color_cal_verify_once(&ctx) == 1);
     assert(ctx.reapply_count == 1u);
     assert(g_mock_cal_dirty_flag == 1u);
     memcpy(cur_mtx, g_mock_cal_slot0_mtxa, sizeof(cur_mtx));
     assert(s11(cur_mtx[ZVP_CAL_HW_CH_G * 3u + ZVP_CAL_HW_CH_R]) > 0);
+    assert(zvp_color_cal_verify_once(&ctx) == 0);
+    assert(ctx.reapply_count == 1u);
 
     init_mock_factory_slot0();
     zvp_color_cal_ctx_t ctx2;
@@ -2389,8 +2388,168 @@ static void test_color_cal_logic(void)
 
     assert(zvp_color_cal_shutdown_reset(&ctx2, true) == 0);
     assert(!g_mock_cal_cfg_exists && !ctx2.enabled);
+    assert(ctx2.reapply_count == 0u && ctx2.last_retry_ms == 0u);
     memcpy(cur_mtx, g_mock_cal_slot0_mtxa, sizeof(cur_mtx));
     assert(cur_mtx[0] == 512 && cur_mtx[4] == 512 && cur_mtx[8] == 512);
+
+    assert(ctx.reapply_count == 1u);
+    assert(zvp_color_cal_shutdown_reset(&ctx, true) == 0);
+    assert(ctx.reapply_count == 0u && ctx.last_retry_ms == 0u);
+}
+
+#define MOCK_VPH_SRC_BASE_PA  0x044B93C0u
+#define MOCK_VPH_SRC_SPAN     0x00008000u
+static uint8_t g_mock_src_dram[MOCK_VPH_SRC_SPAN];
+static uint8_t g_mock_src_dirty_flag = 0u;
+static uint32_t g_mock_src_dirty_slot = 0u;
+static uint32_t g_mock_src_read_calls = 0u;
+
+static const struct {
+    uint32_t mtx_pa;
+    uint32_t lut_pa;
+} k_test_src_pairs[ZVP_CAL_VPH_SRC_COUNT] = {
+    { 0x044BC9F4u, 0x044B93C0u }, { 0x044BCA64u, 0x044BFE4Au },
+    { 0x044BCAD4u, 0x044BFF4Au }, { 0x044BCB44u, 0x044C004Au },
+    { 0x044BF364u, 0x044B94C2u }, { 0x044BF3D4u, 0x044C014Au },
+    { 0x044BFCFAu, 0x044C024Au }, { 0x044BFD6Au, 0x044C034Au },
+    { 0x044BFDDAu, 0x044C044Au }, { 0x044C054Au, 0x044C07EAu },
+    { 0x044C05BAu, 0x044B9726u }, { 0x044BDE9Cu, 0x044C08EAu },
+    { 0x044C062Au, 0x044C09EAu }, { 0x044C069Au, 0x044C0AEAu },
+    { 0x044C070Au, 0x044C0BEAu }, { 0x044C077Au, 0x044C0CEAu },
+};
+
+static int mock_src_phys_read(uint32_t pa, void *out_buf, size_t len)
+{
+    g_mock_src_read_calls++;
+    if (pa >= MOCK_VPH_SRC_BASE_PA &&
+        pa + len <= MOCK_VPH_SRC_BASE_PA + MOCK_VPH_SRC_SPAN) {
+        memcpy(out_buf, g_mock_src_dram + (pa - MOCK_VPH_SRC_BASE_PA), len);
+        return 0;
+    }
+    if (pa == ZVP_CAL_VPH_PA_DIRTY_FLAG && len == 1u) {
+        *(uint8_t *)out_buf = g_mock_src_dirty_flag;
+        return 0;
+    }
+    if (pa == ZVP_CAL_VPH_PA_DIRTY_SLOT && len == 4u) {
+        *(uint32_t *)out_buf = g_mock_src_dirty_slot;
+        return 0;
+    }
+    if (pa == ZVP_CAL_VPH_PA_ACTIVE_SLOT && len == 4u) {
+        *(uint32_t *)out_buf = 0u;
+        return 0;
+    }
+    return -1;
+}
+
+static int mock_src_phys_write(uint32_t pa, const void *buf, size_t len)
+{
+    if (pa >= MOCK_VPH_SRC_BASE_PA &&
+        pa + len <= MOCK_VPH_SRC_BASE_PA + MOCK_VPH_SRC_SPAN) {
+        memcpy(g_mock_src_dram + (pa - MOCK_VPH_SRC_BASE_PA), buf, len);
+        return 0;
+    }
+    if (pa == ZVP_CAL_VPH_PA_DIRTY_FLAG && len == 1u) {
+        g_mock_src_dirty_flag = *(const uint8_t *)buf;
+        return 0;
+    }
+    if (pa == ZVP_CAL_VPH_PA_DIRTY_SLOT && len == 4u) {
+        g_mock_src_dirty_slot = *(const uint32_t *)buf;
+        return 0;
+    }
+    return -1;
+}
+
+static void init_mock_src_slot(uint32_t mtx_pa, uint32_t lut_pa, uint16_t diag_q9, uint16_t pt1_base)
+{
+    uint16_t mtx[9] = { diag_q9, 0, 0, 0, diag_q9, 0, 0, 0, diag_q9 };
+    memcpy(g_mock_src_dram + (mtx_pa + 0x2au - MOCK_VPH_SRC_BASE_PA), mtx, sizeof(mtx));
+    for (uint32_t ch = 0u; ch < 3u; ch++) {
+        uint16_t pts[ZVP_CAL_LUT_POINTS];
+        for (uint32_t i = 0u; i < ZVP_CAL_LUT_POINTS; i++) {
+            pts[i] = (uint16_t)((i == ZVP_CAL_LUT_POINTS - 1u) ? 2047u : (i * 64u));
+        }
+        pts[1] = (uint16_t)(pt1_base + ch * 10u);
+        memcpy(g_mock_src_dram + (lut_pa - MOCK_VPH_SRC_BASE_PA) + ch * ZVP_CAL_LUT_CH_STRIDE,
+               pts, ZVP_CAL_LUT_CH_BYTES);
+    }
+}
+
+static void test_color_cal_source_templates(void)
+{
+    memset(g_mock_src_dram, 0xAA, sizeof(g_mock_src_dram));
+    g_mock_cal_cfg_exists = false;
+    g_mock_cal_cfg_len = 0u;
+    g_mock_src_dirty_flag = 0u;
+    g_mock_src_dirty_slot = 99u;
+
+    init_mock_src_slot(ZVP_CAL_VPH_PA_SLOT0_MTX, ZVP_CAL_VPH_PA_SLOT0_LUT, 512u, 80u);
+    for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+        uint16_t pt1 = (i >= 9u) ? 77u : 80u;
+        uint16_t diag = (i == 15u) ? 400u : 512u; /* #15 模拟非单位矩阵指纹不匹配 */
+        init_mock_src_slot(k_test_src_pairs[i].mtx_pa, k_test_src_pairs[i].lut_pa, diag, pt1);
+    }
+
+    zvp_color_cal_platform_ops_t ops = {
+        .phys_read         = mock_src_phys_read,
+        .phys_write        = mock_src_phys_write,
+        .read_file         = mock_cal_read_file,
+        .atomic_write_file = mock_cal_write_file,
+        .remove_file       = mock_cal_remove_file,
+    };
+
+    zvp_color_cal_ctx_t ctx;
+    zvp_color_cal_init(&ctx, &ops);
+    assert(zvp_color_cal_boot_activate(&ctx) == 0);
+    assert(ctx.factory_captured && ctx.src_probed);
+    assert(ctx.src_active_count == 15u);
+    assert(ctx.src_active[15] == 0u);
+
+    /* 开启校色并调伽马+色温：所有 15 对合格源模板被同步更新 */
+    assert(zvp_color_cal_step_param(&ctx, ZVP_CAL_PARAM_TEMP, 12, 1000u) == 0);
+    assert(zvp_color_cal_step_param(&ctx, ZVP_CAL_PARAM_GAMMA, 8, 1050u) == 0);
+    assert(ctx.src_patched);
+    assert(zvp_color_cal_flush_cfg(&ctx) == 0);
+    assert(!zvp_color_cal_needs_fast_tick(&ctx));
+    assert(g_mock_src_dram[k_test_src_pairs[0].lut_pa - MOCK_VPH_SRC_BASE_PA + 0x44u] == 0xAAu);
+
+    /* 连续多次运行周期 tick，验证 0 次 /dev/mem 读取 (彻底零后台巡检耗电) */
+    uint32_t reads_before = g_mock_src_read_calls;
+    for (uint32_t i = 0u; i < 50u; i++) {
+        zvp_color_cal_tick(&ctx, 1100u + i * 100u);
+    }
+    assert(g_mock_src_read_calls == reads_before);
+
+    /* 读取 #09 原厂未污染前的 #15 仍应保持未被改动 */
+    uint16_t mtx15[9];
+    memcpy(mtx15, g_mock_src_dram + (k_test_src_pairs[15].mtx_pa + 0x2au - MOCK_VPH_SRC_BASE_PA), sizeof(mtx15));
+    assert(mtx15[0] == 400u);
+
+    /* 模拟固件切相册/半按快门：依次将 #00 和 #09 拷贝到 Slot0，verify_once 同样零重刷 */
+    memcpy(g_mock_src_dram + (ZVP_CAL_VPH_PA_SLOT0_MTX - MOCK_VPH_SRC_BASE_PA),
+           g_mock_src_dram + (k_test_src_pairs[0].mtx_pa - MOCK_VPH_SRC_BASE_PA), 112u);
+    memcpy(g_mock_src_dram + (ZVP_CAL_VPH_PA_SLOT0_LUT - MOCK_VPH_SRC_BASE_PA),
+           g_mock_src_dram + (k_test_src_pairs[0].lut_pa - MOCK_VPH_SRC_BASE_PA), 256u);
+    assert(zvp_color_cal_verify_once(&ctx) == 0);
+    assert(ctx.reapply_count == 0u);
+
+    memcpy(g_mock_src_dram + (ZVP_CAL_VPH_PA_SLOT0_MTX - MOCK_VPH_SRC_BASE_PA),
+           g_mock_src_dram + (k_test_src_pairs[9].mtx_pa - MOCK_VPH_SRC_BASE_PA), 112u);
+    memcpy(g_mock_src_dram + (ZVP_CAL_VPH_PA_SLOT0_LUT - MOCK_VPH_SRC_BASE_PA),
+           g_mock_src_dram + (k_test_src_pairs[9].lut_pa - MOCK_VPH_SRC_BASE_PA), 256u);
+    assert(zvp_color_cal_verify_once(&ctx) == 0);
+    assert(ctx.reapply_count == 0u);
+
+    /* 切到对比原色与恢复关闭时：所有活跃源模板完整还原为各自出厂原貌 */
+    assert(zvp_color_cal_toggle_compare(&ctx, 1600u) == 0);
+    assert(!ctx.src_patched);
+    uint16_t src9_ch0[ZVP_CAL_LUT_POINTS], src0_mtx[9];
+    memcpy(src9_ch0, g_mock_src_dram + (k_test_src_pairs[9].lut_pa - MOCK_VPH_SRC_BASE_PA), sizeof(src9_ch0));
+    memcpy(src0_mtx, g_mock_src_dram + (k_test_src_pairs[0].mtx_pa + 0x2au - MOCK_VPH_SRC_BASE_PA), sizeof(src0_mtx));
+    assert(src9_ch0[1] == 77u);
+    assert(src0_mtx[0] == 512u && src0_mtx[4] == 512u && src0_mtx[8] == 512u);
+
+    assert(zvp_color_cal_shutdown_reset(&ctx, true) == 0);
+    assert(!ctx.src_patched && !ctx.enabled);
 }
 
 static void put_u16_le_test(uint8_t *p, uint16_t v)
@@ -2749,7 +2908,7 @@ static void test_full_reset_completeness(void)
 int main(void)
 {
     test_gate_logic();
-    test_wifi5g_channels_lazy_patch_and_recovery();
+    test_wifi5g_cn_lazy_patch_and_recovery();
     test_wifi5g_byte_mismatch_guard();
     test_wifi5g_dirty_backup_self_heal();
     test_input_c1_and_flip();
@@ -2763,6 +2922,7 @@ int main(void)
     test_lut_core_and_bundle();
     test_menu_touch_logic();
     test_color_cal_logic();
+    test_color_cal_source_templates();
     test_shutter_burst_exposure_logic();
     test_palette_and_multi_float_touch();
     test_fn_long_press_palette_and_short_replay();

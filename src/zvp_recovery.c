@@ -125,7 +125,6 @@ zvp_recovery_phase_t zvp_recovery_trigger(zvp_recovery_ctx_t *rec,
     int rc_extra = 0;
 
     wifi->enabled = false;
-    wifi->selected_channel = ZVP_WIFI_CH_AUTO;
 
     if (rec->full_reset_cb) {
         if (rec->full_reset_cb(rec->full_reset_user) != 0) {

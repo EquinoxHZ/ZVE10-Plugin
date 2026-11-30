@@ -110,12 +110,10 @@ typedef enum {
     ZVP_PAGE_CUSTOM_SHUTTER = 1,
     ZVP_PAGE_ASPECT_RATIO = 2,
     ZVP_PAGE_COLOR_CAL = 3,
-    ZVP_PAGE_WIFI5G = 4,
-    ZVP_PAGE_2K_CRAW = 5,
-    ZVP_PAGE_FILE_SHARE = 6,
-    ZVP_PAGE_USB_REC = 7,
-    ZVP_PAGE_1080P_OVERSAMPLE = 8,
-    ZVP_PAGE_SETTINGS = 9,
+    ZVP_PAGE_2K_CRAW = 4,
+    ZVP_PAGE_USB_REC = 5,
+    ZVP_PAGE_1080P_OVERSAMPLE = 6,
+    ZVP_PAGE_SETTINGS = 7,
     ZVP_PAGE_COUNT
 } zvp_ui_page_t;
 
@@ -140,13 +138,11 @@ typedef struct zvp_ui {
     lv_obj_t *right_panel;
     lv_obj_t *pages[ZVP_PAGE_COUNT];
 
-    /* 5GHz Wi-Fi 页控件 */
+    /* 设置页 5GHz Wi-Fi 开关控件 */
     lv_obj_t *btn_wifi_card;
     lv_obj_t *badge_wifi5g;
     lv_obj_t *lbl_wifi5g_badge;
     lv_obj_t *lbl_wifi_status;
-    lv_obj_t *ch_grid;
-    lv_obj_t *ch_btns[ZVP_WIFI5G_CHANNEL_COUNT];
 
     /* 自定义快门音页控件 */
     lv_obj_t *btn_shutter_enable;

@@ -32,10 +32,8 @@ zvp_gate_status_t zvp_gate_evaluate_boot(const zvp_gate_ops_t *ops,
 const char *zvp_gate_status_str(zvp_gate_status_t st);
 
 /* ============================================================================
- * 2. 5GHz Wi-Fi 频段解锁与全信道管理 (zvp_wifi5g.c)
+ * 2. 5GHz Wi-Fi 解锁管理（固定中国地区 XR76/143） (zvp_wifi5g.c)
  * ========================================================================== */
-
-#define ZVP_WIFI5G_CHANNEL_COUNT 10 /* Auto + 9 个白名单信道 */
 
 typedef enum {
     ZVP_PATCH_IDLE = 0,
@@ -55,7 +53,6 @@ typedef struct zvp_wifi5g_platform_ops {
 typedef struct zvp_wifi5g_ctx {
     zvp_wifi5g_state_t state;
     bool enabled;
-    uint8_t selected_channel; /* 0xFF = Auto, 或 36/40/44/48/149/153/157/161/165 */
     bool net_patched;
     bool caution_patched;
     bool backup_initialized;
@@ -71,10 +68,7 @@ typedef struct zvp_wifi5g_ctx {
 } zvp_wifi5g_ctx_t;
 
 void zvp_wifi5g_init(zvp_wifi5g_ctx_t *ctx, const zvp_wifi5g_platform_ops_t *ops);
-const uint8_t *zvp_wifi5g_get_channels(size_t *out_count);
-bool zvp_wifi5g_is_valid_channel(uint8_t ch);
-int zvp_wifi5g_set_enabled(zvp_wifi5g_ctx_t *ctx, bool enable);
-int zvp_wifi5g_select_channel(zvp_wifi5g_ctx_t *ctx, uint8_t ch);
+int  zvp_wifi5g_set_enabled(zvp_wifi5g_ctx_t *ctx, bool enable);
 void zvp_wifi5g_poll(zvp_wifi5g_ctx_t *ctx);
 
 /* ============================================================================

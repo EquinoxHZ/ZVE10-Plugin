@@ -10,8 +10,8 @@ _Static_assert(sizeof(zvp_cal_params_t) == 8, "zvp_cal_params_t must be 8 bytes"
 _Static_assert(sizeof(zvp_cal_cfg_disk_t) == 24, "zvp_cal_cfg_disk_t must be 24 bytes");
 #endif
 
-#define ZVP_CAL_CFG_SAVE_DEBOUNCE_MS 600u
-#define ZVP_CAL_GUARD_POLL_MS        500u
+#define ZVP_CAL_CFG_SAVE_DEBOUNCE_MS   600u
+#define ZVP_CAL_BOOT_RETRY_MS          500u
 
 static const zvp_cal_preset_info_t s_cal_presets[ZVP_CAL_PRESET_COUNT] = {
     { ZVP_TR("自定义调节", "Custom Adjust"),     ZVP_TR("自定义", "Custom"),   { {   0,   0,   0,   0,   0,   0,   0,   0 } } },
@@ -294,18 +294,66 @@ void zvp_cal_build_payload(const zvp_cal_hw_payload_t *factory_base,
     }
 }
 
-static int read_slot0_hw(const zvp_color_cal_platform_ops_t *ops, zvp_cal_hw_payload_t *out_p)
+typedef struct zvp_vph_src_pair {
+    uint32_t mtx_pa; /* 112B Matrix 结构体 PA (MatrixA 位于 +0x2a) */
+    uint32_t lut_pa; /* 256B LUT 结构体 PA (3x33 点位于 +0x00/+0x50/+0xa0) */
+} zvp_vph_src_pair_t;
+
+/* 源自 av-cam.bin (vph_slot_copy @ 0x63a6e8d8) 与真机 DRAM 实测确认的 16 对活跃源模板 */
+static const zvp_vph_src_pair_t s_vph_src_pairs[ZVP_CAL_VPH_SRC_COUNT] = {
+    { 0x044BC9F4u, 0x044B93C0u }, /* #00 */
+    { 0x044BCA64u, 0x044BFE4Au }, /* #01 */
+    { 0x044BCAD4u, 0x044BFF4Au }, /* #02 */
+    { 0x044BCB44u, 0x044C004Au }, /* #03 */
+    { 0x044BF364u, 0x044B94C2u }, /* #04 */
+    { 0x044BF3D4u, 0x044C014Au }, /* #05 */
+    { 0x044BFCFAu, 0x044C024Au }, /* #06 */
+    { 0x044BFD6Au, 0x044C034Au }, /* #07 */
+    { 0x044BFDDAu, 0x044C044Au }, /* #08 */
+    { 0x044C054Au, 0x044C07EAu }, /* #09 */
+    { 0x044C05BAu, 0x044B9726u }, /* #10 */
+    { 0x044BDE9Cu, 0x044C08EAu }, /* #11 */
+    { 0x044C062Au, 0x044C09EAu }, /* #12 */
+    { 0x044C069Au, 0x044C0AEAu }, /* #13 */
+    { 0x044C070Au, 0x044C0BEAu }, /* #14 */
+    { 0x044C077Au, 0x044C0CEAu }, /* #15 */
+};
+
+static int read_hw_payload_at(const zvp_color_cal_platform_ops_t *ops,
+                              uint32_t mtx_pa, uint32_t lut_pa,
+                              zvp_cal_hw_payload_t *out_p)
 {
     if (!ops || !ops->phys_read || !out_p) {
         return -EINVAL;
     }
-    int rc = ops->phys_read(ZVP_CAL_VPH_PA_SLOT0_MTXA, out_p->mtx_a, ZVP_CAL_MTXA_BYTES);
+    int rc = ops->phys_read(mtx_pa + 0x2au, out_p->mtx_a, ZVP_CAL_MTXA_BYTES);
     if (rc != 0) {
         return rc;
     }
     for (uint32_t ch = 0u; ch < 3u; ch++) {
-        rc = ops->phys_read(ZVP_CAL_VPH_PA_SLOT0_LUT + ch * ZVP_CAL_LUT_CH_STRIDE,
+        rc = ops->phys_read(lut_pa + ch * ZVP_CAL_LUT_CH_STRIDE,
                             out_p->lut_ch[ch], ZVP_CAL_LUT_CH_BYTES);
+        if (rc != 0) {
+            return rc;
+        }
+    }
+    return 0;
+}
+
+static int write_hw_payload_at(const zvp_color_cal_platform_ops_t *ops,
+                               uint32_t mtx_pa, uint32_t lut_pa,
+                               const zvp_cal_hw_payload_t *p)
+{
+    if (!ops || !ops->phys_write || !p) {
+        return -EINVAL;
+    }
+    int rc = ops->phys_write(mtx_pa + 0x2au, p->mtx_a, ZVP_CAL_MTXA_BYTES);
+    if (rc != 0) {
+        return rc;
+    }
+    for (uint32_t ch = 0u; ch < 3u; ch++) {
+        rc = ops->phys_write(lut_pa + ch * ZVP_CAL_LUT_CH_STRIDE,
+                             p->lut_ch[ch], ZVP_CAL_LUT_CH_BYTES);
         if (rc != 0) {
             return rc;
         }
@@ -315,19 +363,9 @@ static int read_slot0_hw(const zvp_color_cal_platform_ops_t *ops, zvp_cal_hw_pay
 
 static int write_slot0_and_trigger(const zvp_color_cal_platform_ops_t *ops, const zvp_cal_hw_payload_t *p)
 {
-    if (!ops || !ops->phys_write || !p) {
-        return -EINVAL;
-    }
-    int rc = ops->phys_write(ZVP_CAL_VPH_PA_SLOT0_MTXA, p->mtx_a, ZVP_CAL_MTXA_BYTES);
+    int rc = write_hw_payload_at(ops, ZVP_CAL_VPH_PA_SLOT0_MTX, ZVP_CAL_VPH_PA_SLOT0_LUT, p);
     if (rc != 0) {
         return rc;
-    }
-    for (uint32_t ch = 0u; ch < 3u; ch++) {
-        rc = ops->phys_write(ZVP_CAL_VPH_PA_SLOT0_LUT + ch * ZVP_CAL_LUT_CH_STRIDE,
-                             p->lut_ch[ch], ZVP_CAL_LUT_CH_BYTES);
-        if (rc != 0) {
-            return rc;
-        }
     }
 
     /* 同步写 dirty slot=0 并置位 dirty flag=1，由 VPH 主循环 0x63a5e118 -> 0x63dcbecc 原生写入硬件 */
@@ -338,6 +376,110 @@ static int write_slot0_and_trigger(const zvp_color_cal_platform_ops_t *ops, cons
         return rc;
     }
     return ops->phys_write(ZVP_CAL_VPH_PA_DIRTY_FLAG, &dirty, sizeof(dirty));
+}
+
+static bool is_valid_src_factory_payload(const zvp_cal_hw_payload_t *p)
+{
+    if (!p) {
+        return false;
+    }
+    /* 出厂源模板 MatrixA 严格为单位矩阵 (Q2.9 0x200)，防止跨版本偏移误写 */
+    for (uint32_t r = 0u; r < 3u; r++) {
+        for (uint32_t c = 0u; c < 3u; c++) {
+            uint16_t expect = (r == c) ? (uint16_t)ZVP_CAL_MTX_UNIT_Q9 : 0u;
+            if (p->mtx_a[r * 3u + c] != expect) {
+                return false;
+            }
+        }
+    }
+    for (uint32_t ch = 0u; ch < 3u; ch++) {
+        uint16_t first = p->lut_ch[ch][0];
+        uint16_t mid = p->lut_ch[ch][ZVP_CAL_LUT_POINTS / 2u];
+        uint16_t last = p->lut_ch[ch][ZVP_CAL_LUT_POINTS - 1u];
+        if (first != 0u || mid == 0u || last < 1024u || last > ZVP_CAL_LUT_MAX_VAL || mid >= last) {
+            return false;
+        }
+    }
+    return true;
+}
+
+static void probe_and_capture_sources(zvp_color_cal_ctx_t *ctx)
+{
+    if (!ctx || ctx->src_probed || !ctx->ops.phys_read) {
+        return;
+    }
+    uint8_t active_cnt = 0u;
+    for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+        zvp_cal_hw_payload_t snap;
+        if (read_hw_payload_at(&ctx->ops, s_vph_src_pairs[i].mtx_pa,
+                               s_vph_src_pairs[i].lut_pa, &snap) == 0 &&
+            is_valid_src_factory_payload(&snap)) {
+            ctx->src_factory[i] = snap;
+            ctx->src_applied[i] = snap;
+            ctx->src_active[i] = 1u;
+            active_cnt++;
+        } else {
+            ctx->src_active[i] = 0u;
+        }
+    }
+    ctx->src_active_count = active_cnt;
+    if (active_cnt > 0u) {
+        ctx->src_probed = true;
+    }
+}
+
+static void sync_source_templates(zvp_color_cal_ctx_t *ctx, bool apply_cal)
+{
+    if (!ctx || !ctx->ops.phys_write || ctx->src_active_count == 0u) {
+        if (ctx) {
+            ctx->src_patched = false;
+        }
+        return;
+    }
+    uint8_t ok_cnt = 0u;
+    for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+        if (!ctx->src_active[i]) {
+            continue;
+        }
+        zvp_cal_hw_payload_t pay;
+        if (apply_cal) {
+            zvp_cal_build_payload(&ctx->src_factory[i], &ctx->params, &pay);
+        } else {
+            pay = ctx->src_factory[i];
+        }
+        if (write_hw_payload_at(&ctx->ops, s_vph_src_pairs[i].mtx_pa,
+                                s_vph_src_pairs[i].lut_pa, &pay) == 0) {
+            ctx->src_applied[i] = pay;
+            ok_cnt++;
+        }
+    }
+    ctx->src_patched = (apply_cal && ok_cnt > 0u);
+}
+
+static bool slot0_matches_payload(const uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS],
+                                    uint16_t cur_ch0_pt1,
+                                    const zvp_cal_hw_payload_t *expected)
+{
+    return memcmp(cur_mtx, expected->mtx_a, sizeof(expected->mtx_a)) == 0 &&
+           cur_ch0_pt1 == expected->lut_ch[0][1];
+}
+
+static bool slot0_matches_any_expected(const zvp_color_cal_ctx_t *ctx,
+                                         const uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS],
+                                         uint16_t cur_ch0_pt1)
+{
+    if (slot0_matches_payload(cur_mtx, cur_ch0_pt1, &ctx->applied_slot0)) {
+        return true;
+    }
+    if (ctx->src_patched) {
+        for (uint32_t i = 0u; i < ZVP_CAL_VPH_SRC_COUNT; i++) {
+            if (ctx->src_active[i] &&
+                slot0_matches_payload(cur_mtx, cur_ch0_pt1, &ctx->src_applied[i])) {
+                return true;
+            }
+        }
+    }
+    return false;
 }
 
 void zvp_color_cal_init(zvp_color_cal_ctx_t *ctx, const zvp_color_cal_platform_ops_t *ops)
@@ -369,7 +511,8 @@ int zvp_color_cal_capture_factory(zvp_color_cal_ctx_t *ctx)
         return -ENOSYS;
     }
     zvp_cal_hw_payload_t snap;
-    int rc = read_slot0_hw(&ctx->ops, &snap);
+    int rc = read_hw_payload_at(&ctx->ops, ZVP_CAL_VPH_PA_SLOT0_MTX,
+                                ZVP_CAL_VPH_PA_SLOT0_LUT, &snap);
     if (rc == 0) {
         /* 仅当读出数据为有效 11-bit 单调曲线且非全零时锁定为出厂基准 */
         if (snap.lut_ch[0][ZVP_CAL_LUT_POINTS - 1u] >= 1024u &&
@@ -377,6 +520,7 @@ int zvp_color_cal_capture_factory(zvp_color_cal_ctx_t *ctx)
             snap.lut_ch[2][ZVP_CAL_LUT_POINTS - 1u] >= 1024u) {
             ctx->factory_slot0 = snap;
             ctx->factory_captured = true;
+            probe_and_capture_sources(ctx);
         } else {
             rc = -EILSEQ;
         }
@@ -397,10 +541,15 @@ static int apply_internal(zvp_color_cal_ctx_t *ctx)
                      ZVP_TR("读取原厂 Slot0 失败 (%d)", "Read Slot0 failed (%d)"), crc);
             return crc;
         }
+    } else if (!ctx->src_probed) {
+        probe_and_capture_sources(ctx);
     }
 
+    bool apply_cal = (ctx->enabled && !ctx->compare_original);
+    sync_source_templates(ctx, apply_cal);
+
     zvp_cal_hw_payload_t target;
-    if (ctx->enabled && !ctx->compare_original) {
+    if (apply_cal) {
         zvp_cal_build_payload(&ctx->factory_slot0, &ctx->params, &target);
     } else {
         target = ctx->factory_slot0;
@@ -577,6 +726,54 @@ int zvp_color_cal_reset_params(zvp_color_cal_ctx_t *ctx, bool persist_cfg, uint6
     return rc;
 }
 
+int zvp_color_cal_verify_once(zvp_color_cal_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized || !ctx->enabled || ctx->compare_original) {
+        return 0;
+    }
+    if (!ctx->factory_captured || !ctx->has_applied) {
+        int rc = apply_internal(ctx);
+        if (rc == 0) {
+            ctx->reapply_count++;
+            return 1;
+        }
+        return rc;
+    }
+    if (!ctx->ops.phys_read) {
+        return -ENOSYS;
+    }
+    uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS];
+    uint16_t cur_ch0_pt1 = 0u;
+    int rc = ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_MTXA, cur_mtx, sizeof(cur_mtx));
+    if (rc != 0) {
+        return rc;
+    }
+    rc = ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_LUT + 2u, &cur_ch0_pt1, sizeof(cur_ch0_pt1));
+    if (rc != 0) {
+        return rc;
+    }
+    if (slot0_matches_any_expected(ctx, cur_mtx, cur_ch0_pt1)) {
+        return 0;
+    }
+    if (ctx->src_patched) {
+        sync_source_templates(ctx, true);
+    }
+    rc = write_slot0_and_trigger(&ctx->ops, &ctx->applied_slot0);
+    if (rc == 0) {
+        ctx->reapply_count++;
+        return 1;
+    }
+    return rc;
+}
+
+bool zvp_color_cal_needs_fast_tick(const zvp_color_cal_ctx_t *ctx)
+{
+    if (!ctx || !ctx->initialized) {
+        return false;
+    }
+    return ctx->cfg_dirty;
+}
+
 void zvp_color_cal_tick(zvp_color_cal_ctx_t *ctx, uint64_t now_ms)
 {
     if (!ctx || !ctx->initialized) {
@@ -588,31 +785,15 @@ void zvp_color_cal_tick(zvp_color_cal_ctx_t *ctx, uint64_t now_ms)
         (void)zvp_color_cal_flush_cfg(ctx);
     }
 
-    /* 周期防覆盖巡检与延迟就绪重试 */
+    /* 仅在开机早期 VPH 尚未就绪时做按需补刷，就绪并固化源模板后平时 0 轮询 */
     if (ctx->enabled && !ctx->compare_original &&
-        (ctx->last_guard_poll_ms == 0u ||
-         (now_ms >= ctx->last_guard_poll_ms &&
-          (now_ms - ctx->last_guard_poll_ms) >= ZVP_CAL_GUARD_POLL_MS))) {
-        ctx->last_guard_poll_ms = now_ms;
-
-        if (!ctx->factory_captured) {
+        (!ctx->factory_captured || !ctx->has_applied)) {
+        if (ctx->last_retry_ms == 0u ||
+            (now_ms >= ctx->last_retry_ms &&
+             (now_ms - ctx->last_retry_ms) >= ZVP_CAL_BOOT_RETRY_MS)) {
+            ctx->last_retry_ms = now_ms;
             if (apply_internal(ctx) == 0) {
                 ctx->reapply_count++;
-            }
-            return;
-        }
-
-        if (ctx->has_applied && ctx->ops.phys_read) {
-            uint16_t cur_mtx[ZVP_CAL_MTX_ELEMS];
-            uint16_t cur_ch0_pt1 = 0u;
-            if (ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_MTXA, cur_mtx, sizeof(cur_mtx)) == 0 &&
-                ctx->ops.phys_read(ZVP_CAL_VPH_PA_SLOT0_LUT + 2u, &cur_ch0_pt1, sizeof(cur_ch0_pt1)) == 0) {
-                if (memcmp(cur_mtx, ctx->applied_slot0.mtx_a, sizeof(cur_mtx)) != 0 ||
-                    cur_ch0_pt1 != ctx->applied_slot0.lut_ch[0][1]) {
-                    if (write_slot0_and_trigger(&ctx->ops, &ctx->applied_slot0) == 0) {
-                        ctx->reapply_count++;
-                    }
-                }
             }
         }
     }
@@ -647,10 +828,15 @@ int zvp_color_cal_shutdown_reset(zvp_color_cal_ctx_t *ctx, bool delete_cfg)
     ctx->enabled = false;
     ctx->compare_original = false;
     ctx->cfg_dirty = false;
+    ctx->last_retry_ms = 0u;
+    ctx->reapply_count = 0u;
     zvp_cal_params_zero(&ctx->params);
     ctx->preset_idx = ZVP_CAL_PRESET_CUSTOM;
+    snprintf(ctx->last_msg, sizeof(ctx->last_msg), "%s",
+             ZVP_TR("未开启 · 使用出厂面板校准", "OFF · Factory panel cal"));
 
     int rc = 0;
+    sync_source_templates(ctx, false);
     if (ctx->factory_captured) {
         rc = write_slot0_and_trigger(&ctx->ops, &ctx->factory_slot0);
         ctx->applied_slot0 = ctx->factory_slot0;
