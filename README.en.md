@@ -47,7 +47,7 @@ Non-destructive · Clean semi-transparent menu · Instant safe rollback
   Toggle 5GHz / stock 2.4GHz Wi-Fi directly inside **Settings & Safety** without patching stock menus, using standard China-region 5GHz `Auto` band selection for reliable transfers.
 
 - **🔊 Custom Shutter Sounds · Per-Frame Burst Trigger & Shooting Mini Widget**  
-  Includes 2 built-in presets (**Crisp Shutter** and **Electronic Chime**) and loads SD card `.WAV` files; hooks OSAL exposure notifications so **both single shots and continuous burst frames (mechanical/silent)** trigger synced shutter sounds per frame, with an optional shooting mini widget for quick switching.
+  Includes 2 built-in presets (**Suha** as default first slot, and **BurstKing**) and loads SD card `.WAV` files; hooks OSAL exposure notifications so **both single shots and continuous burst frames (mechanical/silent)** trigger synced shutter sounds per frame, with an optional shooting mini widget for quick switching.
 
 - **🎛️ Clean Overlay UI · Touch & Button Friendly**  
   A sleek semi-transparent monochrome menu sits over your live view without hiding camera settings. Supports touch scrolling, automatic 180° flip-screen orientation adaptation for vlogging, as well as physical D-pad, `OK`, and dial controls.

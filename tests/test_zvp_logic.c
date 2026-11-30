@@ -482,26 +482,43 @@ static void test_sound_wav_and_f0_conversion(void)
         assert(f0[b * 32u] <= 7u);
     }
 
-    /* 2. 验证内置 F0 合成与 fopen 路径映射 */
-    size_t b0 = zvp_sound_build_builtin_f0(0u, f0, sizeof(f0));
-    assert(b0 > 0u && (b0 % 32u) == 0u);
+    /* 2. 验证内置 F0 预设解码与 fopen 路径映射 */
+    static uint8_t f0_builtin[32768];
+    size_t b0 = zvp_sound_build_builtin_f0(0u, f0_builtin, sizeof(f0_builtin));
+    /* 苏哈.WAV: 24kHz 4080 帧 -> ceil(4080 / 31) = 132 块 = 4224 字节 */
+    assert(b0 == 132u * 32u);
+    for (size_t b = 0; b < b0 / 32u; b++) {
+        assert(f0_builtin[b * 32u] <= 7u);
+    }
+    size_t b1 = zvp_sound_build_builtin_f0(1u, f0_builtin, sizeof(f0_builtin));
+    /* 传奇连拍王.wav: 24kHz 24000 帧 -> ceil(24000 / 31) = 775 块 = 24800 字节 */
+    assert(b1 == 775u * 32u);
+    for (size_t b = 0; b < b1 / 32u; b++) {
+        assert(f0_builtin[b * 32u] <= 7u);
+    }
     assert(strcmp(zvp_sound_remap_fopen_path("/usr/share/avsystemsound/zvp_slot_2d.bin"),
                   ZVP_SOUND_ACTIVE_BIN_PATH) == 0);
     assert(strcmp(zvp_sound_remap_fopen_path("/usr/share/avsystemsound/beeplist.txt"),
                   "/usr/share/avsystemsound/beeplist.txt") == 0);
 
-    /* 3. 验证音频列表初始化、切换与写盘 */
+    /* 3. 验证音频列表初始化、默认首位顺序（苏哈在前）、切换与写盘 */
     zvp_sound_mgr_t mgr;
     memset(&mgr, 0, sizeof(mgr));
     snprintf(mgr.override_dir, sizeof(mgr.override_dir), "/nonexistent_zvp_dir");
     snprintf(mgr.active_bin_path, sizeof(mgr.active_bin_path), "zvp_test_shutter.bin");
     zvp_sound_scan(&mgr);
     assert(mgr.count == 2u);
+    assert(mgr.items[0].is_builtin && mgr.items[0].builtin_id == 0u);
+    assert(mgr.items[1].is_builtin && mgr.items[1].builtin_id == 1u);
+    assert(strcmp(mgr.items[0].name, "内置: 苏哈") == 0);
+    assert(strcmp(mgr.items[1].name, "内置: 传奇连拍王") == 0);
+    assert(strcmp(mgr.selected_name, "内置: 苏哈") == 0);
     assert(zvp_sound_select(&mgr, 0u));
-    assert(mgr.prepared && mgr.last_f0_bytes > 0u);
+    assert(mgr.prepared && mgr.last_f0_bytes == 132u * 32u);
     assert(zvp_sound_has_active_remap());
     zvp_sound_next(&mgr);
     assert(mgr.selected_idx == 1u);
+    assert(mgr.prepared && mgr.last_f0_bytes == 775u * 32u);
     zvp_sound_prev(&mgr);
     assert(mgr.selected_idx == 0u);
 

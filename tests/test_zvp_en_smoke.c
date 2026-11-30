@@ -66,8 +66,8 @@ int main(void)
     snprintf(sm.override_dir, sizeof(sm.override_dir), "/tmp/nonexistent_zvp_en_dir");
     zvp_sound_scan(&sm);
     assert(sm.count >= 2u);
-    assert(strcmp(sm.items[0].name, "Built-in: Crisp") == 0);
-    assert(strcmp(sm.items[1].name, "Built-in: Beep") == 0);
+    assert(strcmp(sm.items[0].name, "Built-in: Suha") == 0);
+    assert(strcmp(sm.items[1].name, "Built-in: BurstKing") == 0);
     assert(!has_cjk_utf8(sm.last_source_label));
 
     /* 5. LUT */

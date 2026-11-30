@@ -80,7 +80,7 @@ int zvp_wav_to_f0(const uint8_t *wav,
                   size_t out_cap,
                   size_t *out_len);
 
-/* 生成内置合成快门音效 F0 数据 (preset_id: 0=清脆快门, 1=电子快门) */
+/* 生成内置预设快门音效 F0 数据 (preset_id: 0=苏哈, 1=传奇连拍王) */
 size_t zvp_sound_build_builtin_f0(uint8_t preset_id, uint8_t *out_f0, size_t out_cap);
 
 /* 快门音管理接口 */

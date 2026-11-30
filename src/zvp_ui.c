@@ -1596,7 +1596,7 @@ static void build_custom_shutter_page(zvp_ui_t *ui, lv_obj_t *page)
     lv_obj_t *lbl_prev = make_label(ui->btn_sound_prev, "<", &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_center(lbl_prev);
 
-    ui->lbl_sound_name = make_label(sel_row, ZVP_TR("内置: 清脆快门", "Built-in: Crisp"), &zvp_font_zh24, ZVP_COLOR_WHITE);
+    ui->lbl_sound_name = make_label(sel_row, ZVP_TR("内置: 苏哈", "Built-in: Suha"), &zvp_font_zh24, ZVP_COLOR_WHITE);
     lv_obj_set_width(ui->lbl_sound_name, 260);
     lv_label_set_long_mode(ui->lbl_sound_name, LV_LABEL_LONG_CLIP);
     lv_obj_set_style_text_align(ui->lbl_sound_name, LV_TEXT_ALIGN_CENTER, 0);
@@ -3373,7 +3373,7 @@ void zvp_ui_refresh(zvp_ui_t *ui)
     set_badge_checked(ui->badge_mini_enable, ui->lbl_mini_badge,
                       rt->mini_widget_enabled, rt->mini_widget_enabled ? ZVP_TR("已开启", "ON") : ZVP_TR("已关闭", "OFF"));
 
-    const char *cur_snd = rt->sound.selected_name[0] ? rt->sound.selected_name : ZVP_TR("内置: 清脆快门", "Built-in: Crisp");
+    const char *cur_snd = rt->sound.selected_name[0] ? rt->sound.selected_name : ZVP_TR("内置: 苏哈", "Built-in: Suha");
     lv_label_set_text(ui->lbl_sound_name, cur_snd);
     if (rt->sound.last_source_label[0]) {
         lv_label_set_text(ui->lbl_sound_src, rt->sound.last_source_label);
@@ -3391,14 +3391,26 @@ void zvp_ui_refresh(zvp_ui_t *ui)
     lv_label_set_text(ui->lbl_sound_test, test_buf);
 
     if (ui->lbl_mini_play) {
-        char mini_txt[48];
+        char mini_txt[80];
         const char *short_name = cur_snd;
         const char *builtin_pfx = ZVP_TR("内置: ", "Built-in: ");
         size_t pfx_len = strlen(builtin_pfx);
         if (strncmp(cur_snd, builtin_pfx, pfx_len) == 0) {
             short_name = cur_snd + pfx_len;
         }
-        snprintf(mini_txt, sizeof(mini_txt), ZVP_TR("播: %.14s", "Play: %.13s"), short_name);
+        snprintf(mini_txt, sizeof(mini_txt), ZVP_TR("播: %s", "Play: %s"), short_name);
+        size_t mlen = strlen(mini_txt);
+        if (mlen > 0u) {
+            size_t pos = mlen - 1u;
+            while (pos > 0u && ((unsigned char)mini_txt[pos] & 0xC0u) == 0x80u) {
+                pos--;
+            }
+            unsigned char lead = (unsigned char)mini_txt[pos];
+            size_t need = (lead < 0x80u) ? 1u : (lead < 0xE0u) ? 2u : (lead < 0xF0u) ? 3u : 4u;
+            if (mlen - pos < need) {
+                mini_txt[pos] = '\0';
+            }
+        }
         lv_label_set_text(ui->lbl_mini_play, mini_txt);
     }
 

@@ -3,6 +3,7 @@
 #endif
 
 #include "zvp_sound.h"
+#include "zvp_sound_builtin_data.h"
 #include "zvp_core.h"
 #include "zvp_i18n.h"
 
@@ -404,68 +405,27 @@ int zvp_wav_to_f0(const uint8_t *wav,
 }
 
 /* ============================================================================
- * 2. 内置合成快门音预设（无需外部 WAV 也可立即体验）
+ * 2. 内置快门音预设（内嵌 24kHz PCM WAV，无需外部文件即可直接播放）
  * ========================================================================== */
-
-/* Q12 三角波/锯齿复合谐波辅助，纯整数运算无需 libm */
-static int32_t tri_osc(uint32_t phase_q16)
-{
-    uint32_t p = phase_q16 & 0xFFFFu;
-    int32_t v = (p < 0x8000u) ? (int32_t)(p * 2u) - 32768
-                              : (int32_t)((0xFFFFu - p) * 2u) - 32767;
-    return v;
-}
 
 size_t zvp_sound_build_builtin_f0(uint8_t preset_id, uint8_t *out_f0, size_t out_cap)
 {
-    if (!out_f0 || out_cap < 2048u) {
+    if (!out_f0 || out_cap == 0u) {
         return 0u;
     }
-    /* 1674 samples ≈ 69.75 ms @ 24kHz -> 54 个 F0 块 = 1728 字节 */
-    enum { N_SAMPLES = 1674 };
-    int16_t buf[N_SAMPLES];
-    memset(buf, 0, sizeof(buf));
 
-    if (preset_id == 0u) {
-        /* 预设 0: 清脆单反双瞬态快门声 (t=0ms 前帘啪 + t=22ms 后帘咔) */
-        uint32_t ph1 = 0u, ph2 = 0u;
-        for (int i = 0; i < N_SAMPLES; i++) {
-            int32_t val = 0;
-            if (i < 420) {
-                int32_t env = (420 - i) * 22 / 420;
-                ph1 += 4915u; /* ~1800 Hz */
-                int32_t noise = (int32_t)(((uint32_t)(i * 1103515245u + 12345u) >> 16) & 0x3FFFu) - 8192;
-                val += ((tri_osc(ph1) * 3 + noise * 2) * env) / 100;
-            }
-            if (i >= 520 && i < 1260) {
-                int k = i - 520;
-                int32_t env = (740 - k) * 28 / 740;
-                ph2 += 3400u; /* ~1245 Hz */
-                int32_t noise = (int32_t)(((uint32_t)(k * 1664525u + 1013904223u) >> 16) & 0x3FFFu) - 8192;
-                val += ((tri_osc(ph2) * 3 + noise) * env) / 100;
-            }
-            buf[i] = (int16_t)clamp_i16_val(val);
-        }
-    } else {
-        /* 预设 1: 轻快电子快门双音 (t=0ms 3200Hz + t=28ms 4000Hz) */
-        uint32_t ph1 = 0u, ph2 = 0u;
-        for (int i = 0; i < N_SAMPLES; i++) {
-            int32_t val = 0;
-            if (i < 550) {
-                int32_t env = (i < 40) ? (i * 18 / 40) : ((550 - i) * 18 / 510);
-                ph1 += 8738u; /* ~3200 Hz */
-                val += (tri_osc(ph1) * env) / 100;
-            }
-            if (i >= 680 && i < 1420) {
-                int k = i - 680;
-                int32_t env = (k < 40) ? (k * 20 / 40) : ((740 - k) * 20 / 700);
-                ph2 += 10922u; /* ~4000 Hz */
-                val += (tri_osc(ph2) * env) / 100;
-            }
-            buf[i] = (int16_t)clamp_i16_val(val);
-        }
+    const uint8_t *wav_data = (preset_id == 0u)
+        ? g_zvp_sound_builtin_suha_wav
+        : g_zvp_sound_builtin_legend_burst_wav;
+    size_t wav_len = (preset_id == 0u)
+        ? ZVP_SOUND_BUILTIN_SUHA_WAV_SIZE
+        : ZVP_SOUND_BUILTIN_LEGEND_BURST_WAV_SIZE;
+
+    size_t f0_len = 0u;
+    if (zvp_wav_to_f0(wav_data, wav_len, out_f0, out_cap, &f0_len) != 0) {
+        return 0u;
     }
-    return encode_i16_to_f0(buf, N_SAMPLES, out_f0, out_cap);
+    return f0_len;
 }
 
 /* ============================================================================
@@ -1462,8 +1422,8 @@ void zvp_sound_scan(zvp_sound_mgr_t *mgr)
     }
 
     uint32_t sd_count = mgr->count;
-    add_item(mgr, ZVP_TR("内置: 清脆快门", "Built-in: Crisp"), "", true, 0u);
-    add_item(mgr, ZVP_TR("内置: 电子提示", "Built-in: Beep"), "", true, 1u);
+    add_item(mgr, ZVP_TR("内置: 苏哈", "Built-in: Suha"), "", true, 0u);
+    add_item(mgr, ZVP_TR("内置: 传奇连拍王", "Built-in: BurstKing"), "", true, 1u);
 
     if (sd_count > 0u) {
         snprintf(mgr->last_source_label, sizeof(mgr->last_source_label),
